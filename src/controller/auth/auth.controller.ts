@@ -7,6 +7,7 @@ import { ErrorResponse } from 'middleware'
 import { CODE, fiveSecFromNow, REGEX, Resp, RESPONSE } from 'constant'
 import { transl } from 'utility'
 import { users } from '../../db/schema'
+import { accountUpdateInput, publicUser, registrationInput } from '../../security/account'
 
 const TAG = 'Auth.Controller'
 export class AuthController {
@@ -31,7 +32,8 @@ export class AuthController {
 
     public static async signUp(req: Request, res: Response, _next: NextFunction) {
         try {
-            const { email }    = req.body
+            const input = registrationInput.parse(req.body)
+            const { email } = input
             const [userExists] = await db.select({ id: users.id }).from(users).where(eq(users.email, email))
 
             if (userExists) Service.alreadyExist(email)
@@ -54,8 +56,8 @@ export class AuthController {
             }
 
             const hashedPassword  = await bcrypt.hash(req.body.password, GLOBAL.HASH.SALT_ROUNDS)
-            const [newUser]       = await db.insert(users).values({ ...req.body, password: hashedPassword }).returning()
-            const newUserFiltered = { name: `${newUser.firstname} ${newUser.lastname}`, email: newUser.email, role: newUser.role }
+            const [newUser]       = await db.insert(users).values({ ...input, role: 'user', password: hashedPassword }).returning()
+            const newUserFiltered = { id: newUser.id, name: `${newUser.firstname} ${newUser.lastname}`, email: newUser.email, role: newUser.role }
             await Service.sendTokenResponse(newUserFiltered, CODE.CREATED, res)
         } catch (error: any) {
             Service.catchError(error, TAG, 'signUp', res)
@@ -63,9 +65,11 @@ export class AuthController {
     }
 
     public static async signOut(_req: Request, res: Response, _next: NextFunction) {
-        res.cookie(GLOBAL.COOKIE.NAME, "none", {
-            expires : fiveSecFromNow,
-            httpOnly: true
+        res.clearCookie(GLOBAL.COOKIE.NAME, {
+            httpOnly: true,
+            secure: GLOBAL.STAGE === 'production',
+            sameSite: 'lax',
+            path: '/'
         })
 
         try {
@@ -82,7 +86,7 @@ export class AuthController {
             }
             const [user] = await db.select().from(users).where(eq(users.id, req.user.id))
             if (!user) Service.notFound()
-            res.status(CODE.OK).send(Resp.Ok(user))
+            res.status(CODE.OK).send(Resp.Ok(publicUser(user)))
         } catch (error: any) {
             Service.catchError(error, TAG, 'myAccount', res)
         }
@@ -90,9 +94,10 @@ export class AuthController {
 
     public static async updateAccount(req: Request, res: Response, _next: NextFunction) {
         try {
-            const [updatedUser] = await db.update(users).set(req.body).where(eq(users.id, req.user.id)).returning()
+            const input = accountUpdateInput.parse(req.body)
+            const [updatedUser] = await db.update(users).set(input).where(eq(users.id, req.user.id)).returning()
             if (!updatedUser) Service.notFound()
-            res.status(CODE.OK).send(Resp.Ok(updatedUser))
+            res.status(CODE.OK).send(Resp.Ok(publicUser(updatedUser)))
         } catch (error: any) {
             Service.catchError(error, TAG, 'updateAccount', res)
         }

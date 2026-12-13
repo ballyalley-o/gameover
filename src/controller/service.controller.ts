@@ -10,6 +10,7 @@ import { users } from '../db/schema'
 import { ErrorResponse } from 'middleware'
 import { CODE, KEY, REGEX, RESPONSE, Resp, oneDayFromNow } from 'constant'
 import { transl } from 'utility'
+import { adminUpdateInput, publicUser, registrationInput } from '../security/account'
 
 export class Service {
   public static getSignedJwtToken(userId: string) {
@@ -54,8 +55,10 @@ export class Service {
   public static async sendTokenResponse(user: any, code: CODE, res: Response) {
     const token   = Service.getSignedJwtToken(user.id)
     const options = {
-      expires : GLOBAL.COOKIE.EXP,
+      maxAge  : GLOBAL.JWT_EXP * 1000,
       httpOnly: true,
+      sameSite: 'lax' as const,
+      path: '/',
       secure  : false
     }
 
@@ -81,7 +84,8 @@ export class Service {
 
   public static catchError(error: any, tag: string, target: string, res: Response) {
     const apiErrorMessage = error?.response?.data?.message || error?.data?.message || error?.message || RESPONSE.ERROR[400]
-    const statusCode      = error?.response?.status || error?.response?.data?.statusCode || error?.code || CODE.BAD_REQUEST
+    const candidate = error?.response?.status || error?.response?.data?.statusCode || error?.code
+    const statusCode = Number.isInteger(candidate) && candidate >= 400 && candidate <= 599 ? candidate : CODE.BAD_REQUEST
 
     goodlog.error(apiErrorMessage || error?.stack, tag, target)
 
@@ -92,6 +96,7 @@ export class Service {
   }
 
   public static async createUser(data: any) {
+    data = registrationInput.parse(data)
     const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, data.email))
     if (existing) {
       throw new ErrorResponse(RESPONSE.ERROR.DOCUMENT_EXISTS, CODE.CONFLICT)
@@ -118,15 +123,16 @@ export class Service {
 
     const hashedPassword = await bcrypt.hash(data.password, GLOBAL.HASH.SALT_ROUNDS)
     const [newUser]      = await db.insert(users).values({ ...data, password: hashedPassword }).returning()
-    return newUser
+    return publicUser(newUser)
   }
 
   public static async updateUser(userId: string, data: any) {
-    const [updatedUser] = await db.update(users).set({ ...data }).where(eq(users.id, userId)).returning()
+    const input = adminUpdateInput.parse(data)
+    const [updatedUser] = await db.update(users).set(input).where(eq(users.id, userId)).returning()
     if (!updatedUser) {
       throw new ErrorResponse(RESPONSE.ERROR.FAILED_FIND, CODE.NOT_FOUND)
     }
-    return updatedUser
+    return publicUser(updatedUser)
   }
 
   public static async removeUser(userId: string) {

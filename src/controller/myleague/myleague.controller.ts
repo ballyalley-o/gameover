@@ -96,7 +96,11 @@ export class MyLeagueController {
   static async updateMyLeague(req: Request, res: Response): Promise<void> {
     try {
       const { myLeagueId } = req.params
-      const data           = req.body
+      const data = req.body
+      const allowed = ['name', 'isPrivate', 'draftStartAt', 'seasonStartAt', 'maxUser']
+      if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).some(key => !allowed.includes(key))) {
+        throw new ErrorResponse(RESPONSE.ERROR[400], CODE.BAD_REQUEST)
+      }
 
       if (!myLeagueId) Service.invalid(transl('error.no_id'), CODE.BAD_REQUEST)
 
