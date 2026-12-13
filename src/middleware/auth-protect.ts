@@ -10,8 +10,8 @@ const TAG = 'Auth.Protect'
 export const protect = asyncHandler(async (req, _res, next) => {
     let token
 
-    if (req.cookies.token) {
-        token = req.cookies.token
+    if (req.cookies?.[GLOBAL.COOKIE.NAME]) {
+        token = req.cookies?.[GLOBAL.COOKIE.NAME]
     } else if (req.headers.authorization && req.headers.authorization.startsWith(KEY.BEARER)) {
         token = req.headers.authorization.split(' ')[1]
     }
@@ -22,6 +22,9 @@ export const protect = asyncHandler(async (req, _res, next) => {
 
     try {
         const decoded  = jwt.verify(token, GLOBAL.JWT_SECRET as string) as DecodedToken
+        if (typeof decoded.id !== 'string' || !decoded.id) {
+            return next(new ErrorResponse(RESPONSE.ERROR[401], CODE.UNAUTHORIZED))
+        }
         const [user]   = await db.select({ id: users.id, role: users.role }).from(users).where(eq(users.id, decoded.id))
 
         if (!user) {
@@ -31,7 +34,7 @@ export const protect = asyncHandler(async (req, _res, next) => {
         req.user = { id: user.id, role: user.role }
         next()
     } catch (error: any) {
-        return next(error)
+        return next(new ErrorResponse(RESPONSE.ERROR[401], CODE.UNAUTHORIZED))
     }
 })
 
