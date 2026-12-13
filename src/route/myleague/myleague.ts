@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { MyLeagueController } from 'controller'
 import { combinePathParam, PATH_PARAM } from 'config/dir'
 import { authorize, protect } from 'middleware'
+import { leagueOwner, leagueMember } from '../../middleware/league-owner'
 
 const router = Router({ mergeParams: true })
 
@@ -13,11 +14,11 @@ router
 
 router
     .route(combinePathParam(PATH_PARAM.MY_LEAGUE_ID))
-    .get(protect, MyLeagueController.get)
-    .put(protect, MyLeagueController.updateMyLeague)
+    .get(protect, leagueMember, MyLeagueController.get)
+    .put(protect, leagueOwner, MyLeagueController.updateMyLeague)
     .delete(protect, MyLeagueController.removeMyLeagueById)
 
-router.post(combinePathParam(PATH_PARAM.MY_LEAGUE_ID, PATH_PARAM.DRAFT), MyLeagueController.draft)
+router.post(combinePathParam(PATH_PARAM.MY_LEAGUE_ID, PATH_PARAM.DRAFT), protect, leagueOwner, MyLeagueController.draft)
 
 router.get(combinePathParam(PATH_PARAM.OWNER, PATH_PARAM.ALL), protect, MyLeagueController.getMyLeagueAll)
 

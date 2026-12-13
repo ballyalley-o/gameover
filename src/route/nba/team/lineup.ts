@@ -1,8 +1,10 @@
 import { Router } from 'express'
 import { combinePathParam, PATH_PARAM } from 'config/dir'
 import { LineupController } from 'controller/nba'
+import { protect, authorize } from 'middleware'
 
 const router = Router({ mergeParams: true })
+router.use(protect, authorize('admin'))
 
 router.route(PATH_PARAM.ROOT)
   .post(LineupController.create)

@@ -13,9 +13,9 @@ router.route(PATH_PARAM.ROOT)
     .post(protect, authorize('admin'), UserController.createUser)
 
 router.route(combinePathParam(':id'))
-    .get(UserController.getUser)
-    .put(UserController.updateUser)
-    .delete(UserController.removeUser)
+    .get(protect, authorize('admin'), UserController.getUser)
+    .put(protect, authorize('admin'), UserController.updateUser)
+    .delete(protect, authorize('admin'), UserController.removeUser)
 
 /**
  * @path {apiURL}/auth/user
