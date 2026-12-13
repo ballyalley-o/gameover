@@ -36,7 +36,7 @@ const TAG = 'MyLeagueTeam.Service'
 export const myLeagueTeamService = {
     async list(myLeagueId: string, actorUser: Pick<DrizzleUser, 'id' | 'role'>, filters: MyLeagueTeamFilterType = {}): Promise<DrizzleMyLeagueTeam[] | undefined> {
         try {
-            const conditions = [] as any[]
+            const conditions = [eq(myLeagueTeams.leagueId, myLeagueId)]
 
             const [myLeague] = await db.select({ id: myLeagues.id, ownerUserId:  myLeagues.ownerUserId }).from(myLeagues).where(eq(myLeagues.id, myLeagueId))
             const isOwner    = myLeague.ownerUserId === actorUser.id
@@ -56,6 +56,7 @@ export const myLeagueTeamService = {
             const where = conditions.length ? and(...conditions) : undefined
             return db.select().from(myLeagueTeams).where(where)
         } catch (error) {
+            if (error instanceof ErrorResponse) throw error
             if (error instanceof Error) {
                 throw new ErrorResponse(error.message, CODE.INTERNAL_SERVER_ERROR)
             }
@@ -113,6 +114,7 @@ export const myLeagueTeamService = {
 
             return myLeagueTeam
         } catch (error) {
+            if (error instanceof ErrorResponse) throw error
             if (error instanceof Error) {
                 throw new ErrorResponse(error.message, CODE.INTERNAL_SERVER_ERROR)
             }
@@ -137,7 +139,7 @@ export const myLeagueTeamService = {
         const [existingTeam] = await db
           .select({ id: myLeagueTeams.id })
           .from(myLeagueTeams)
-          .where(and(eq(myLeagueTeams.leagueId, myLeagueId), eq(myLeagueTeams.key, teamKey), eq(myLeagueTeams.ownerUserId, actorUserId)))
+          .where(and(eq(myLeagueTeams.leagueId, myLeagueId), eq(myLeagueTeams.ownerUserId, actorUserId)))
 
         if (existingTeam) {
           throw new ErrorResponse(transl('error.user_has_team'), CODE.CONFLICT)
@@ -192,7 +194,9 @@ export const myLeagueTeamService = {
             if (!teamToRemove) {
                 throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
             }
-            const { isOwner, isAdmin } = await ensureMyLeagueOwnerOrAdmin(user.id)
+            const league = await ensureLeague(myLeagueId)
+            const isOwner = league.ownerUserId === user.id
+            const isAdmin = user.role === 'admin'
 
             if ((teamToRemove.ownerUserId !== null || !isOwner) && !isAdmin) {
                 throw new ErrorResponse(RESPONSE.ERROR[403], CODE.UNAUTHORIZED)
@@ -200,6 +204,7 @@ export const myLeagueTeamService = {
 
             await db.delete(myLeagueTeams).where(eq(myLeagueTeams.id, myLeagueTeamId))
         } catch (error) {
+            if (error instanceof ErrorResponse) throw error
             if (error instanceof Error) {
                 throw new ErrorResponse(error.message, CODE.INTERNAL_SERVER_ERROR)
             }

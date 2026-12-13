@@ -12,13 +12,14 @@ const TAG = 'MyLeagueRoster.Service'
 export const myLeagueRosterService = {
     async list(myLeagueId: string, actorUser: Pick<DrizzleUser, 'id' | 'role'>): Promise<DrizzleMyLeagueRoster[] | undefined> {
         try {
-            const conditions = [] as any[]
+            const conditions = [eq(myLeagueRosters.leagueId, myLeagueId)]
 
             const [myLeague] = await db.select({ id: myLeagues.id, ownerUserId:  myLeagues.ownerUserId }).from(myLeagues).where(eq(myLeagues.id, myLeagueId))
 
             const where = conditions.length ? and(...conditions) : undefined
             return db.select().from(myLeagueRosters).where(where)
         } catch (error) {
+            if (error instanceof ErrorResponse) throw error
             if (error instanceof Error) {
                 throw new ErrorResponse(error.message, CODE.INTERNAL_SERVER_ERROR)
             }
@@ -47,6 +48,7 @@ export const myLeagueRosterService = {
 
             return players
         } catch (error) {
+            if (error instanceof ErrorResponse) throw error
             if (error instanceof Error) {
                 throw new ErrorResponse(error.message, CODE.INTERNAL_SERVER_ERROR)
             }
@@ -72,6 +74,7 @@ export const myLeagueRosterService = {
 
             return myLeagueRoster
         } catch (error) {
+            if (error instanceof ErrorResponse) throw error
             if (error instanceof Error) {
                 throw new ErrorResponse(error.message, CODE.INTERNAL_SERVER_ERROR)
             }
@@ -96,6 +99,7 @@ export const myLeagueRosterService = {
 
             await db.delete(myLeagueRosters).where(eq(myLeagueRosters.id, myLeagueRosterId))
         } catch (error) {
+            if (error instanceof ErrorResponse) throw error
             if (error instanceof Error) {
                 throw new ErrorResponse(error.message, CODE.INTERNAL_SERVER_ERROR)
             }
