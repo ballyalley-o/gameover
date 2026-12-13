@@ -12,13 +12,13 @@ const userPayload = {
   firstname: 'Test_automated_2',
   lastname : 'bimby',
   email    : 'bimby-test-5@test.com',
-  password : '123456',
+  password : 'StrongPass1!',
 }
 
 describe('Auth Controller', () => {
   beforeAll(async () => {
     await db.delete(users)
-    app = await App.app()
+    app = App.createApp()
   })
 
   afterAll(async () => {
