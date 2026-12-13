@@ -32,6 +32,10 @@ class App {
     return instance._app
   }
 
+  public static createApp(): express.Application {
+    return new App().app
+  }
+
   get app() {
     return this._app
   }
@@ -50,8 +54,8 @@ class App {
     this._app.use(rateLimit(GLOBAL.RATE_LIMIT as Partial<Options>))
     this._app.use(hpp())
     this.registerRoute()
-    this._app.use(errorHandler)
     this._app.use(notFound)
+    this._app.use(errorHandler)
   }
 
   private registerRoute(): void {
@@ -66,22 +70,19 @@ class App {
     } catch (error) {
       if (error instanceof Error) {
         goodlog.error(error.message, TAG, 'dbHealthCheck[App]')
-        dbHealthCheck(false)
+        throw error
       }
     }
   }
 
   public async start(): Promise<void> {
-    try {
-      this._app.listen(GLOBAL.PORT, () => {
+    await new Promise<void>((resolve, reject) => {
+      const server = this._app.listen(GLOBAL.PORT, () => {
         goodlog.server(GLOBAL.PORT, GLOBAL.API_VERSION, this._env, true)
+        resolve()
       })
-    } catch (error: any) {
-      process.on(KEY.UNHANDLED_REJECTION, (err: Error) => {
-        goodlog.server(Number(GLOBAL.PORT), GLOBAL.API_VERSION, this._env, false)
-        goodlog.error(error.message, TAG, 'start')
-      })
-    }
+      server.once('error', reject)
+    })
   }
 }
 

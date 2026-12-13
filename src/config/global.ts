@@ -12,10 +12,10 @@ export const GLOBAL = {
   SPORTSDATA_HEADER: process.env.SPORTSDATA_HEADER || 'Ocp-Apim-Subscription-Key',
   ALLOWED_ORIGINS  : process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()): [],
   COOKIE           : {
-    NAME: process.env.COOKIE_NAME || '',
+    NAME: process.env.COOKIE_NAME || 'token',
     EXP :  new Date(Date.now() + 24 * 60 * 60 * 1000),
   },
-  DB_URI    : `${process.env.DB_PROTOCOL}://${process.env.DB_USER}:${process.env.DB_PASSWORD}@${process.env.DB_HOST}/${process.env.DB_NAME}?sslmode=require` || '',
+  DB_URI    : process.env.DB_URI || `${process.env.DB_PROTOCOL}://${process.env.DB_USER}:${process.env.DB_PASSWORD}@${process.env.DB_HOST}/${process.env.DB_NAME}?sslmode=require` || '',
   DB_NAME   : process.env.DB_NAME || 'gameover-db',
   DB_HOST   : process.env.DB_HOST || '',
   ENCRYPTION: {
@@ -44,7 +44,7 @@ export const GLOBAL = {
     DEFAULT_PAGE: 1,
     LIMIT       : 25,
   },
-  JWT_EXP   : 24 * 60 * 60 * 1000,
+  JWT_EXP   : 24 * 60 * 60,
   JWT_SECRET: process.env.JWT_SECRET || '',
   SALARY: {
     CAP_DEFAULT: Number(process.env.SALARY_CAP_DEFAULT) || 0
