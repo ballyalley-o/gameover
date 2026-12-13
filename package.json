@@ -11,8 +11,10 @@
     "locsync": "npx ts-node cli/locale-sync.ts",
     "sim": "node dist/sim.js -i",
     "destroy": "node dist/sim.js -d",
-    "test": "jest",
-    "test:watch": "jest --watch"
+    "test": "npm run test:unit",
+    "test:watch": "jest --config jest.unit.config.cjs --watch",
+    "test:unit": "jest --config jest.unit.config.cjs --runInBand",
+    "test:integration": "jest --config jest.config.ts --runInBand"
   },
   "author": "Bally Lomibao <work@ballylomibao.com>",
   "license": "MIT",
@@ -70,5 +72,8 @@
     "winston": "^3.17.0",
     "xss": "^1.0.15",
     "zod": "^4.3.5"
+  },
+  "engines": {
+    "node": ">=24.2.0 <25"
   }
 }

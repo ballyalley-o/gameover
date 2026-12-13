@@ -1,9 +1,10 @@
-import { db } from 'gameover'
-import { CODE, RESPONSE } from 'constant'
-import { ErrorResponse } from 'middleware'
-import { games } from 'db/schema'
+import { db }                                                         from 'gameover'
+import { CODE, RESPONSE }                                             from 'constant'
+import { ErrorResponse }                                              from 'middleware'
+import { games }                                                      from 'db/schema'
+import { simulationSeed }                                             from '../security/simulation'
 import type { Game, LineupMetric, SimulationInput, SimulationResult } from 'types/game'
-import { lineupService } from './nba/team'
+import { lineupService }                                              from './nba/team'
 
 const mulberry32 = (seed: number) => {
   let a = seed >>> 0
@@ -31,7 +32,7 @@ const projectScore = (metrics: LineupMetric, opponent: LineupMetric, rng: () => 
 
 export const simService = {
   async simulate(input: SimulationInput): Promise<SimulationResult> {
-    const seed = input.seed ?? Date.now()
+    const seed = simulationSeed(input.seed)
     const rng  = mulberry32(seed)
 
     const homeLineup = await lineupService.getById(input.homeLineupId)
@@ -39,6 +40,10 @@ export const simService = {
 
     if (!homeLineup || !awayLineup) {
       throw new ErrorResponse(RESPONSE.ERROR.FAILED_FIND, CODE.NOT_FOUND)
+    }
+
+    if (homeLineup.teamId === awayLineup.teamId) {
+      throw new ErrorResponse('Home and away teams must differ', CODE.BAD_REQUEST)
     }
 
     const [homeMetrics, awayMetrics] = await Promise.all([
@@ -73,7 +78,7 @@ export const simService = {
       homeScore   : gameRow.homeScore,
       awayScore   : gameRow.awayScore,
       status      : gameRow.status,
-      simSeed     : gameRow.simSeed || undefined,
+      simSeed     : gameRow.simSeed ?? undefined,
       playedAt    : gameRow.playedAt || undefined,
     }
 

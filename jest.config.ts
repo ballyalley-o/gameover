@@ -22,6 +22,7 @@ const config: Config = {
   },
   moduleFileExtensions: ['ts', 'js', 'json'],
   roots: ['<rootDir>/src'],
+  testMatch: ['<rootDir>/src/test/*.test.ts'],
   setupFiles: ['<rootDir>/jest.setup.ts'],
   clearMocks: true,
 }
