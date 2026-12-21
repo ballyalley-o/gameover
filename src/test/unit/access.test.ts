@@ -10,7 +10,7 @@ jest.mock('controller', () => {
   const handler = (_req: unknown, res: any) => res.json({ reached: true })
   return { GameController: { simulate: handler }, UserController: { getUserAll: handler, createUser: handler, getUser: handler, updateUser: handler, removeUser: handler },
     TradeController: { preview: handler, execute: handler, suggest: handler, history: handler, resetHistory: handler },
-    MyLeagueController: { getMyLeagueAll: handler, list: handler, create: handler, deleteAll: handler, get: handler, updateMyLeague: handler, removeMyLeagueById: handler, draft: handler } }
+    MyLeagueController: { memberships: handler, getMyLeagueAll: handler, list: handler, create: handler, deleteAll: handler, get: handler, updateMyLeague: handler, removeMyLeagueById: handler, draft: handler } }
 })
 jest.mock('controller/nba', () => {
   const handler = (_req: unknown, res: any) => res.json({ reached: true })
