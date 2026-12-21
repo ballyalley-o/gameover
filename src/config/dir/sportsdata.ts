@@ -4,8 +4,6 @@ import type { TeamAbbrNBA } from 'constant'
 import { combineURL } from 'utility'
 
 const API_URL    = GLOBAL.SPORTSDATA_URL ?? ''
-const API_KEY    = await SSM_GET.SPORTSDATA_APIKEY || ''
-const API_HEADER = await SSM_GET.SPORTSDATA_AUTH_HEADER || ''
 
 const _LEAGUE_NBA = 'nba'
 
@@ -127,6 +125,13 @@ export const SPORTSDATA_DIR = {
   TRANSACTIONS                   : (date: string) => _combineNBAScores(_TRANSACTIONS_BY_DATE, date)
 }
 
-export const sportsdataHeaders = () => ({
-  [API_HEADER]: API_KEY,
-})
+let headers: Promise<Record<string, string>> | undefined
+export const sportsdataHeaders = () => {
+  headers ??= (async () => {
+    const key = GLOBAL.SPORTSDATA_APIKEY || await SSM_GET.SPORTSDATA_APIKEY
+    const header = process.env.SPORTSDATA_HEADER || (GLOBAL.SPORTSDATA_APIKEY ? GLOBAL.SPORTSDATA_HEADER : await SSM_GET.SPORTSDATA_AUTH_HEADER) || GLOBAL.SPORTSDATA_HEADER
+    if (!key) throw new Error('NBA feed credentials are not configured')
+    return { [header]: key }
+  })().catch(error => { headers = undefined; throw error })
+  return headers
+}
