@@ -48,8 +48,9 @@ export class PlayerController {
         try {
           const parsed = playerInsertSchema.parse({
             playerId    : _p.PlayerID,
-            firstName   : _p.FirstName,
-            lastName    : _p.LastName,
+            firstname   : _p.FirstName,
+            nbaPlayerId : _p.NbaDotComPlayerID ?? null,
+            lastname    : _p.LastName,
             positions   : _p.Position ? [_p.Position]: [],
             heightInches: _p.Height,
             weightLbs   : _p.Weight,

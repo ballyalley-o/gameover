@@ -1,4 +1,6 @@
+import { playerAppearanceSchema } from '../../security/player-appearance'
 import { Request, Response } from 'express'
+import { z } from 'zod'
 import { Service } from 'controller'
 import { transl } from 'utility'
 import { ErrorResponse } from 'middleware'
@@ -7,6 +9,23 @@ import { myLeagueRosterService, myLeagueTeamService } from 'service/myleague'
 
 const TAG = 'MyLeagueRoster.Controller'
 export class MyLeagueRosterController {
+  static async appearance(req: Request, res: Response) {
+    try {
+      const input = z.object({ appearance: playerAppearanceSchema.nullable() }).strict().parse(req.body)
+      const result = await myLeagueRosterService.setAppearance(req.params.myLeagueId, req.params.playerId, input.appearance)
+      res.status(CODE.OK).send(Resp.Ok(result))
+    } catch (error) { Service.catchError(error, TAG, 'appearance', res) }
+  }
+  static async portrait(req: Request, res: Response) {
+    try {
+      const input = z.object({ photoUrl: z.url().refine(value => {
+        const url = new URL(value)
+        return url.protocol === 'https:' && !url.username && !url.password
+      }, 'Use an HTTPS image URL').nullable() }).strict().parse(req.body)
+      const result = await myLeagueRosterService.setPortrait(req.params.myLeagueId, req.params.playerId, input.photoUrl)
+      res.status(CODE.OK).send(Resp.Ok(result))
+    } catch (error) { Service.catchError(error, TAG, 'portrait', res) }
+  }
   static async list(req: Request, res: Response): Promise<void> {
     try {
       const userId = Service.getAuthUserId(req)

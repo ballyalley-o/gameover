@@ -3,7 +3,7 @@ import { Request, Response } from 'express'
 import { eq } from 'drizzle-orm'
 import { users } from 'db/schema'
 import { DrizzleUser } from 'types/schema'
-import { myLeagueService } from 'service'
+import { myLeagueService, myLeagueMembershipService } from 'service'
 import { Service } from 'controller'
 import { ErrorResponse } from 'middleware'
 import { CODE, Resp, RESPONSE } from 'constant'
@@ -13,6 +13,12 @@ const MAX_LEAGUE_PER_OWNER = GLOBAL.MY_LEAGUE.MAX_LEAGUE_PER_OWNER
 
 const TAG = 'MyLeague.Controller'
 export class MyLeagueController {
+  static async memberships(req: Request, res: Response) {
+    try {
+      const memberships = await myLeagueMembershipService.self(req.user.id)
+      res.status(CODE.OK).send(Resp.Ok(memberships, memberships.length))
+    } catch (error) { Service.catchError(error, TAG, 'memberships', res) }
+  }
   static async list(req: Request, res: Response): Promise<void> {
     try {
       const userId    = Service.getAuthUserId(req)

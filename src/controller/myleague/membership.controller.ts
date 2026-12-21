@@ -3,6 +3,11 @@ import { CODE, Resp, RESPONSE } from 'constant'
 import { myLeagueMembershipService } from 'service'
 
 import { Service } from '../service.controller'
+import { ensureLeague } from '../../service/myleague/membership.service'
+import { db } from 'gameover'
+import { users } from 'db/schema'
+import { sql } from 'drizzle-orm'
+import { ErrorResponse } from 'middleware'
 
 const TAG = 'MyLeagueMembership.Controller'
 export class MyLeagueMembershipController {
@@ -27,7 +32,16 @@ export class MyLeagueMembershipController {
     try {
       const ownerUserId    = req.user?.id
       const { myLeagueId } = req.params
-      const { userId }     = (typeof req.body === 'object' && req.body) ? req.body : {}
+      const payload = (typeof req.body === 'object' && req.body) ? req.body : {}
+      let userId = payload.userId
+      if (!ownerUserId) throw new ErrorResponse(RESPONSE.ERROR[401], CODE.UNAUTHORIZED)
+      const league = await ensureLeague(myLeagueId)
+      if (league.ownerUserId !== ownerUserId) throw new ErrorResponse(RESPONSE.ERROR[403], CODE.FORBIDDEN)
+      if (!userId && typeof payload.email === 'string') {
+        const [user] = await db.select({ id: users.id }).from(users).where(sql`lower(${users.email}) = ${payload.email.trim().toLowerCase()}`)
+        if (!user) throw new ErrorResponse('No account was found for that email address', CODE.NOT_FOUND)
+        userId = user.id
+      }
 
       if (!ownerUserId || !userId) {
         return Service.invalid(RESPONSE.ERROR[400], CODE.BAD_REQUEST)
