@@ -1,5 +1,6 @@
+import { autoLeagueLineup } from './lineup-model'
 import { db, GLOBAL } from 'gameover'
-import { and, eq, getTableColumns, ilike, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, getTableColumns, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
 import { myLeagues, myLeagueMembership, myLeaguePlayers, myLeagueRosters, myLeagueTeams, players, teams, users } from 'db/schema'
 import { ErrorResponse } from 'middleware'
 import type { DrizzleMyLeague, DrizzleUser, NewDrizzleMyLeague } from 'types/schema'
@@ -55,10 +56,10 @@ const _validateSchedule = (draftStartAt?: Date | null, seasonStartAt?: Date | nu
 }
 
 const _deriveStatus = (draftStartAt?: Date | null, seasonStartAt?: Date | null, currentStatus?: MyLeagueStatusType) => {
-  if (currentStatus === 'finished') return currentStatus
+  if (currentStatus === 'finished' || currentStatus === 'active') return currentStatus
   const now = new Date()
   if (seasonStartAt && now >= seasonStartAt) return 'active'
-  if (draftStartAt && now >= draftStartAt) return 'locked'
+  if (currentStatus === 'locked' || (draftStartAt && now >= draftStartAt)) return 'locked'
   return 'pending'
 }
 
@@ -113,7 +114,7 @@ export const myLeagueService = {
       const conditions = [] as any[]
       const isAdmin    = (user as any)?.role === 'admin'
       if (!isAdmin) {
-        conditions.push(or(eq(myLeagues.isPrivate, false), eq(myLeagues.ownerUserId, user?.id)))
+        conditions.push(or(eq(myLeagues.isPrivate, false), eq(myLeagues.ownerUserId, user.id), inArray(myLeagues.id, db.select({ id: myLeagueMembership.leagueId }).from(myLeagueMembership).where(and(eq(myLeagueMembership.userId, user.id), eq(myLeagueMembership.status, 'accepted'))))))
       }
 
       if (filters.name) {
@@ -127,8 +128,7 @@ export const myLeagueService = {
             json_build_object(
               'userId', ${users.id},
               'firstname', ${users.firstname},
-              'username', ${users.username},
-              'email', ${users.email}
+              'username', ${users.username}
             )
           ) filter (where ${myLeagueMembership.status} = 'accepted')
         `.as('members'),
@@ -185,11 +185,20 @@ export const myLeagueService = {
         isPrivate,
         includeBaseTeams = true,
         teamCount,
+        maxUser,
+        cpuTeamCount = 0,
+        rosterSize = 12,
         ownerTeam,
         ownerUserId,
         draftStartAt,
         seasonStartAt,
       } = payload
+      if (maxUser != null && (!Number.isInteger(maxUser) || maxUser < 1 || maxUser > MAX_TEAMS_PER_LEAGUE)) {
+        throw new ErrorResponse('maxUser must be between 1 and the league team limit', CODE.BAD_REQUEST)
+      }
+      if (!Number.isInteger(cpuTeamCount) || cpuTeamCount < 0 || cpuTeamCount >= MAX_TEAMS_PER_LEAGUE || !Number.isInteger(rosterSize) || rosterSize < 5 || rosterSize > 15) {
+        throw new ErrorResponse('Choose valid CPU teams and a roster size between 5 and 15', CODE.BAD_REQUEST)
+      }
       if (!name) {
         throw new ErrorResponse(RESPONSE.ERROR[400], CODE.BAD_REQUEST)
       }
@@ -206,7 +215,7 @@ export const myLeagueService = {
 
       const [league] = await tx
           .insert(myLeagues)
-          .values({ name, ownerUserId, isPrivate, draftStartAt: draftDate, seasonStartAt: seasonDate, status })
+          .values({ name, ownerUserId, isPrivate, maxUser, rosterSize, draftStartAt: draftDate, seasonStartAt: seasonDate, status })
           .returning()
 
       if (ownerUserId) {
@@ -261,7 +270,13 @@ export const myLeagueService = {
       const basePool = ownerTeamRecord ? baseTeams.filter((team) => team.id !== ownerTeamRecord.id) : baseTeams
 
       const totalAvailable = basePool.length + ownerTeamCount
-      const desiredTotal   = Math.min(teamCount ?? totalAvailable, MAX_TEAMS_PER_LEAGUE)
+      if (teamCount !== undefined && (!Number.isInteger(teamCount) || teamCount < 1 || teamCount > MAX_TEAMS_PER_LEAGUE || teamCount > totalAvailable)) {
+        throw new ErrorResponse('The requested number of teams is not available', CODE.BAD_REQUEST)
+      }
+      const desiredTotal = teamCount ?? Math.min(totalAvailable, MAX_TEAMS_PER_LEAGUE)
+      if (cpuTeamCount >= desiredTotal || (maxUser != null && maxUser > desiredTotal - cpuTeamCount)) {
+        throw new ErrorResponse('Reserve at least one human team and keep member capacity within the human slots', CODE.BAD_REQUEST)
+      }
 
       if (!includeBaseTeams && desiredTotal > ownerTeamCount) {
         throw new ErrorResponse('includeBaseTeams=false cannot exceed owner team count', CODE.UNPROCESSABLE_ENTITY)
@@ -317,12 +332,20 @@ export const myLeagueService = {
         throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
       }
 
+      const cpuCandidates = teamRows.filter(team => !team.ownerUserId)
+      for (const team of cpuCandidates.slice(0, cpuTeamCount)) team.isCpu = true
+      await tx.update(myLeagues).set({ maxUser: maxUser ?? desiredTotal - cpuTeamCount }).where(eq(myLeagues.id, league.id))
+      league.maxUser = maxUser ?? desiredTotal - cpuTeamCount
+
       const insertedTeams = await tx.insert(myLeagueTeams).values(teamRows).returning({ id: myLeagueTeams.id })
 
       const basePlayers = await tx
         .select({
           id          : players.id,
           playerId    : players.playerId,
+          nbaPlayerId : players.nbaPlayerId,
+          photoUrl    : players.photoUrl,
+          appearance  : players.appearance,
           firstname   : players.firstname,
           lastname    : players.lastname,
           archetype   : players.archetype,
@@ -344,14 +367,15 @@ export const myLeagueService = {
         })
         .from(players)
 
-      if (!basePlayers.length) {
-        throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
-      }
+      if (!basePlayers.length) throw new ErrorResponse('Player data is not available for league setup yet', CODE.UNPROCESSABLE_ENTITY)
 
       const leaguePlayers = basePlayers.map((player) => ({
         leagueId    : league.id,
         basePlayerId: player.id,
         playerId    : player.playerId,
+        nbaPlayerId : player.nbaPlayerId,
+        photoUrl    : player.photoUrl,
+        appearance  : player.appearance,
         firstname   : player.firstname,
         lastname    : player.lastname,
         archetype   : player.archetype,
@@ -383,252 +407,226 @@ export const myLeagueService = {
   },
 
   async updateMyLeague(myLeagueId: string, data: Partial<NewDrizzleMyLeague>): Promise<DrizzleMyLeague> {
-    if (!myLeagueId || !data) {
-      throw new ErrorResponse(RESPONSE.ERROR[400], CODE.BAD_REQUEST)
-    }
+    return db.transaction(async (tx) => {
+      if (!myLeagueId || !data) {
+        throw new ErrorResponse(RESPONSE.ERROR[400], CODE.BAD_REQUEST)
+      }
 
-    const [existingMyLeague] = await db.select({ id: myLeagues.id, draftStartAt: myLeagues.draftStartAt, seasonStartAt: myLeagues.seasonStartAt, status: myLeagues.status }).from(myLeagues).where(eq(myLeagues.id, myLeagueId))
-    if (!existingMyLeague) throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
+      const [lockedLeague] = await tx.select().from(myLeagues).where(eq(myLeagues.id, myLeagueId)).for('update')
+      if (!lockedLeague) throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
+      if (data.maxUser !== undefined && data.maxUser !== null) {
+        if (!Number.isInteger(data.maxUser) || data.maxUser < 1 || data.maxUser > MAX_TEAMS_PER_LEAGUE) {
+          throw new ErrorResponse('Invalid league capacity', CODE.BAD_REQUEST)
+        }
+        const [row] = await tx.select({ count: sql<number>`count(*)` }).from(myLeagueMembership).where(and(
+          eq(myLeagueMembership.leagueId, myLeagueId), eq(myLeagueMembership.status, 'accepted')
+        ))
+        if (Number(row.count) > data.maxUser) throw new ErrorResponse('Capacity is below accepted membership', CODE.CONFLICT)
+      }
+      const existingMyLeague = lockedLeague
 
-    const draftDate       = _coerceDate(data.draftStartAt as string | Date | null | undefined)
-    const seasonDate      = _coerceDate(data.seasonStartAt as string | Date | null | undefined)
-    const finalDraftDate  = draftDate  === undefined ? existingMyLeague.draftStartAt : draftDate
-    const finalSeasonDate = seasonDate === undefined ? existingMyLeague.seasonStartAt : seasonDate
-    _validateSchedule(finalDraftDate ?? undefined, finalSeasonDate ?? undefined)
+      const draftDate       = _coerceDate(data.draftStartAt as string | Date | null | undefined)
+      const seasonDate      = _coerceDate(data.seasonStartAt as string | Date | null | undefined)
+      const finalDraftDate  = draftDate  === undefined ? existingMyLeague.draftStartAt : draftDate
+      const finalSeasonDate = seasonDate === undefined ? existingMyLeague.seasonStartAt : seasonDate
+      _validateSchedule(finalDraftDate ?? undefined, finalSeasonDate ?? undefined)
 
-    const updates: Partial<NewDrizzleMyLeague> = { ...data }
-    if (draftDate !== undefined) updates.draftStartAt = draftDate as any
-    if (seasonDate !== undefined) updates.seasonStartAt = seasonDate as any
-    if (data.status === undefined && (draftDate !== undefined || seasonDate !== undefined)) {
-      updates.status = _deriveStatus(finalDraftDate ?? undefined, finalSeasonDate ?? undefined, existingMyLeague.status)
-    }
+      const updates: Partial<NewDrizzleMyLeague> = { ...data }
+      if (draftDate !== undefined) updates.draftStartAt = draftDate as any
+      if (seasonDate !== undefined) updates.seasonStartAt = seasonDate as any
+      if (data.status === undefined && (draftDate !== undefined || seasonDate !== undefined)) {
+        updates.status = _deriveStatus(finalDraftDate ?? undefined, finalSeasonDate ?? undefined, existingMyLeague.status)
+      }
 
-    const [updatedMyLeague] = await db.update(myLeagues).set(updates).where(eq(myLeagues.id, myLeagueId)).returning()
-    if (!updatedMyLeague) {
-      throw new ErrorResponse(transl('error.failed_update'), CODE.BAD_REQUEST)
-    }
+      const [updatedMyLeague] = await tx.update(myLeagues).set(updates).where(eq(myLeagues.id, myLeagueId)).returning()
+      if (!updatedMyLeague) {
+        throw new ErrorResponse(transl('error.failed_update'), CODE.BAD_REQUEST)
+      }
 
-    return updatedMyLeague
+      return updatedMyLeague
+
+    })
   },
 
   async draft(leagueId: string, options: DraftOptionType = {}) {
-    if (!leagueId) {
-      throw new ErrorResponse(RESPONSE.ERROR[400], CODE.BAD_REQUEST)
-    }
-    // const [myLeague]    = await db.select({ id: myLeagues.id, draftStartAt: myLeagues.draftStartAt, seasonStartAt: myLeagues.seasonStartAt }).from(myLeagues).where(eq(myLeagues.id, leagueId))
-
-    // const now = new Date()
-    // if (myLeague.draftStartAt !== null && myLeague.draftStartAt >= now) {
-    //   throw new ErrorResponse(transl('error.draft_already_started'), CODE.BAD_REQUEST)
-    // }
-
-    const leagueTeams = await db.select({ id: myLeagueTeams.id }).from(myLeagueTeams).where(eq(myLeagueTeams.leagueId, leagueId))
-
-    if (!leagueTeams.length) {
-      throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
-    }
-
-    const unassignedMembers = await db
-      .select({ userId: myLeagueMembership.userId })
-      .from(myLeagueMembership)
-      .leftJoin(
-        myLeagueTeams,
-        and(
-          eq(myLeagueTeams.leagueId, myLeagueMembership.leagueId),
-          eq(myLeagueTeams.ownerUserId, myLeagueMembership.userId)
-        )
-      )
-      .where(and(
-        eq(myLeagueMembership.leagueId, leagueId),
-        eq(myLeagueMembership.status, 'accepted'),
-        isNull(myLeagueTeams.id)
-      ))
-
-    // any invitation that is pending will be deleted when draft starts
-    if (unassignedMembers.length) {
-      throw new ErrorResponse(transl('error.user_select_team_required'), CODE.UNPROCESSABLE_ENTITY)
-    }
-
-    if (leagueTeams.length > MAX_TEAMS_PER_LEAGUE) {
-      throw new ErrorResponse(`Max ${MAX_TEAMS_PER_LEAGUE} teams per league`, CODE.UNPROCESSABLE_ENTITY)
-    }
-
-    const leaguePlayers = await db
-      .select({
-        id       : myLeaguePlayers.id,
-        positions: myLeaguePlayers.positions,
-        overall  : myLeaguePlayers.overall,
-      })
-      .from(myLeaguePlayers)
-      .where(eq(myLeaguePlayers.leagueId, leagueId))
-
-    if (!leaguePlayers.length) {
-      throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
-    }
-
-    const teamCount = leagueTeams.length
-    const targets   = _resolveTargets(options)
-    const required  = POSITION_ORDER.reduce((sum, pos) => sum + targets[pos], 0)
-
-    let rosterSize = Math.max(1, Math.floor(options.rosterSize ?? 12))
-    if (rosterSize < required) {
-      rosterSize = required
-    }
-    const flexSlots = rosterSize - required
-
-    if (leaguePlayers.length < rosterSize * teamCount) {
-      throw new ErrorResponse(RESPONSE.ERROR[422], CODE.UNPROCESSABLE_ENTITY)
-    }
-
-    const starThreshold   = Math.max(0, Math.floor(options.starThreshold ?? 90))
-    const maxStarsPerTeam = Math.max(0, Math.floor(options.maxStarsPerTeam ?? 1))
-
-    const available: DraftPlayerType[] = leaguePlayers.map((player) => ({
-      id       : player.id,
-      positions: player.positions ?? [],
-      overall  : toNumber(player.overall),
-      isStar   : toNumber(player.overall) >= starThreshold,
-    }))
-
-    const starPoolCount     = available.filter((player) => player.isStar).length
-    const defaultBonusTeams = Math.max(0, Math.floor(teamCount * 0.2))
-    const bonusTeams        = Math.min(
-      Math.max(0, Math.floor(options.bonusStarTeams ?? defaultBonusTeams)),
-      teamCount,
-      Math.max(0, starPoolCount - maxStarsPerTeam * teamCount)
-    )
-    const bonusTeamIds = new Set(
-      _shuffle(leagueTeams)
-        .slice(0, bonusTeams)
-        .map((team) => team.id)
-    )
-
-    const teamStars      = new Map<string, number>()
-    const teamStarLimits = new Map<string, number>()
-
-    for (const team of leagueTeams) {
-      teamStars.set(team.id, 0)
-      teamStarLimits.set(team.id, maxStarsPerTeam + (bonusTeamIds.has(team.id) ? 1 : 0))
-    }
-
-    const variance = Math.max(1, Math.floor(options.draftVariance ?? 4))
-    // create interface/type for this
-    const rosterRows: Array<{
-      leagueId      : string
-      leagueTeamId  : string
-      leaguePlayerId: string
-      draftRound    : number
-      draftPick     : number
-    }> = []
-
-    let pickNumber = 1
-    const addPick = (teamId: string, playerId: string) => {
-      rosterRows.push({
-        leagueId,
-        leagueTeamId  : teamId,
-        leaguePlayerId: playerId,
-        draftRound    : Math.ceil(pickNumber / teamCount),
-        draftPick     : pickNumber
-      })
-
-      pickNumber += 1
-    }
-
-    const pickWithFallback = (teamId: string, position?: PlayerPositionType) => {
-      return (
-        _pickPlayer(available, teamStars, teamId, teamStarLimits, position, variance, true) ??
-        _pickPlayer(available, teamStars, teamId, teamStarLimits, position, variance, false) ??
-        _pickPlayer(available, teamStars, teamId, teamStarLimits, undefined, variance, true) ??
-        _pickPlayer(available, teamStars, teamId, teamStarLimits, undefined, variance, false)
-      )
-    }
-
-    // Fill required position slots first, then add flex slots.
-    for (const position of POSITION_ORDER) {
-      for (let round = 0; round < targets[position]; round += 1) {
-        for (const team of _shuffle(leagueTeams)) {
-          const player = pickWithFallback(team.id, position)
-          if (player) addPick(team.id, player.id)
-        }
-      }
-    }
-
-    for (let round = 0; round < flexSlots; round += 1) {
-      for (const team of _shuffle(leagueTeams)) {
-        const player = pickWithFallback(team.id)
-        if (player) addPick(team.id, player.id)
-      }
-    }
-
-    const result = await db.transaction(async (tx) => {
+    if (!leagueId) throw new ErrorResponse(RESPONSE.ERROR[400], CODE.BAD_REQUEST)
+    return db.transaction(async (tx) => {
       const [league] = await tx.select().from(myLeagues).where(eq(myLeagues.id, leagueId)).for('update')
       if (!league) throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
-      if (league.status === 'finished' || league.status === 'active' || (league.draftStartAt && league.draftStartAt > new Date())) {
+      if (league.status === 'finished' || league.status === 'active' || (league.draftStartAt && league.draftStartAt > new Date() && options.startNow !== true)) {
         throw new ErrorResponse('League is not ready to draft', CODE.CONFLICT)
       }
       const [existing] = await tx.select({ id: myLeagueRosters.id }).from(myLeagueRosters).where(eq(myLeagueRosters.leagueId, leagueId)).limit(1)
       if (existing) throw new ErrorResponse('League has already been drafted', CODE.CONFLICT)
-      if (rosterRows.length) {
-        await tx.insert(myLeagueRosters).values(rosterRows)
-      }
-      await tx.update(myLeagues).set({ status: 'locked' }).where(eq(myLeagues.id, leagueId))
-      return rosterRows.length
-    })
+      const leagueTeams = await tx.select({ id: myLeagueTeams.id, isCpu: myLeagueTeams.isCpu }).from(myLeagueTeams).where(eq(myLeagueTeams.leagueId, leagueId))
 
-    return {
-      leagueId,
-      teams: teamCount,
-      rosterSize,
-      drafted       : result,
-      unassigned    : Math.max(0, leaguePlayers.length - result),
-      bonusStarTeams: bonusTeams,
-    }
-  },
-
-  async updateMyLeagueById(myLeagueId: string, data: Partial<DrizzleMyLeague>) {
-    try {
-      if (!myLeagueId) {
-        throw new ErrorResponse(RESPONSE.ERROR[400], CODE.BAD_REQUEST)
-      }
-
-      const [myLeagueExist] = await db.select({ id: myLeagues.id, draftStartAt: myLeagues.draftStartAt, seasonStartAt: myLeagues.seasonStartAt, status: myLeagues.status }).from(myLeagues).where(eq(myLeagues.id, myLeagueId))
-      if (!myLeagueExist) {
+      if (!leagueTeams.length) {
         throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
       }
 
-      const { id, ownerUserId, createdAt, updatedAt, ...restOfUpdates } = (data ?? {}) as any
+      const unassignedMembers = await tx
+        .select({ userId: myLeagueMembership.userId })
+        .from(myLeagueMembership)
+        .leftJoin(
+          myLeagueTeams,
+          and(
+            eq(myLeagueTeams.leagueId, myLeagueMembership.leagueId),
+            eq(myLeagueTeams.ownerUserId, myLeagueMembership.userId)
+          )
+        )
+        .where(and(
+          eq(myLeagueMembership.leagueId, leagueId),
+          eq(myLeagueMembership.status, 'accepted'),
+          isNull(myLeagueTeams.id)
+        ))
 
-      const draftDate       = _coerceDate(restOfUpdates.draftStartAt)
-      const seasonDate      = _coerceDate(restOfUpdates.seasonStartAt)
-      const finalDraftDate  = draftDate  === undefined ? myLeagueExist.draftStartAt : draftDate
-      const finalSeasonDate = seasonDate === undefined ? myLeagueExist.seasonStartAt : seasonDate
-
-      _validateSchedule(finalDraftDate ?? undefined, finalSeasonDate ?? undefined)
-
-      const cleanUpdates = Object.fromEntries(Object.entries(restOfUpdates).filter(([, v]) => v !== undefined)) as Partial<DrizzleMyLeague>
-      if (draftDate !== undefined) cleanUpdates.draftStartAt = draftDate as any
-      if (seasonDate !== undefined) cleanUpdates.seasonStartAt = seasonDate as any
-      if (restOfUpdates.status === undefined && (draftDate !== undefined || seasonDate !== undefined)) {
-        cleanUpdates.status = _deriveStatus(finalDraftDate ?? undefined, finalSeasonDate ?? undefined, myLeagueExist.status)
+      if (unassignedMembers.length) {
+        throw new ErrorResponse(transl('error.user_select_team_required'), CODE.UNPROCESSABLE_ENTITY)
       }
 
-      const [updatedMyLeague] = await db
-        .update(myLeagues)
-        .set({ ...cleanUpdates, updatedAt: new Date() } as any)
-        .where(eq(myLeagues.id, myLeagueId))
-        .returning()
-
-      if (!updatedMyLeague) {
-        throw new ErrorResponse(RESPONSE.ERROR.FAILED_FIND, CODE.NOT_FOUND)
+      if (leagueTeams.length > MAX_TEAMS_PER_LEAGUE) {
+        throw new ErrorResponse(`Max ${MAX_TEAMS_PER_LEAGUE} teams per league`, CODE.UNPROCESSABLE_ENTITY)
       }
 
-      return updatedMyLeague
-    } catch (error) {
-      if (error instanceof ErrorResponse) {
-        throw error
+      const leaguePlayers = await tx
+        .select({
+          id       : myLeaguePlayers.id,
+          status   : myLeaguePlayers.status,
+          positions: myLeaguePlayers.positions,
+          overall  : myLeaguePlayers.overall,
+        })
+        .from(myLeaguePlayers)
+        .where(eq(myLeaguePlayers.leagueId, leagueId))
+
+      if (!leaguePlayers.length) {
+        throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
       }
-      throw new ErrorResponse(RESPONSE.ERROR[500], CODE.INTERNAL_SERVER_ERROR)
-    }
+
+      const teamCount = leagueTeams.length
+      const configuredSize = options.rosterSize ?? league.rosterSize
+      const targets = _resolveTargets(options.positionTargets || configuredSize >= 10 ? options : { ...options, positionTargets: { PG: 1, SG: 1, SF: 1, PF: 1, C: 1 } })
+      const required  = POSITION_ORDER.reduce((sum, pos) => sum + targets[pos], 0)
+
+      let rosterSize = Math.max(1, Math.floor(options.rosterSize ?? league.rosterSize))
+      if (rosterSize < required) {
+        rosterSize = required
+      }
+      const flexSlots = rosterSize - required
+
+      if (leaguePlayers.length < rosterSize * teamCount) {
+        throw new ErrorResponse(RESPONSE.ERROR[422], CODE.UNPROCESSABLE_ENTITY)
+      }
+
+      const starThreshold   = Math.max(0, Math.floor(options.starThreshold ?? 90))
+      const maxStarsPerTeam = Math.max(0, Math.floor(options.maxStarsPerTeam ?? 1))
+
+      const available: DraftPlayerType[] = leaguePlayers.map((player) => ({
+        id       : player.id,
+        positions: player.positions ?? [],
+        overall  : toNumber(player.overall),
+        isStar   : toNumber(player.overall) >= starThreshold,
+      }))
+
+      const starPoolCount     = available.filter((player) => player.isStar).length
+      const defaultBonusTeams = Math.max(0, Math.floor(teamCount * 0.2))
+      const bonusTeams        = Math.min(
+        Math.max(0, Math.floor(options.bonusStarTeams ?? defaultBonusTeams)),
+        teamCount,
+        Math.max(0, starPoolCount - maxStarsPerTeam * teamCount)
+      )
+      const bonusTeamIds = new Set(
+        _shuffle(leagueTeams)
+          .slice(0, bonusTeams)
+          .map((team) => team.id)
+      )
+
+      const teamStars      = new Map<string, number>()
+      const teamStarLimits = new Map<string, number>()
+
+      for (const team of leagueTeams) {
+        teamStars.set(team.id, 0)
+        teamStarLimits.set(team.id, maxStarsPerTeam + (bonusTeamIds.has(team.id) ? 1 : 0))
+      }
+
+      const variance = Math.max(1, Math.floor(options.draftVariance ?? 4))
+      // create interface/type for this
+      const rosterRows: Array<{
+        leagueId      : string
+        leagueTeamId  : string
+        leaguePlayerId: string
+        draftRound    : number
+        draftPick     : number
+      }> = []
+
+      let pickNumber = 1
+      const addPick = (teamId: string, playerId: string) => {
+        rosterRows.push({
+          leagueId,
+          leagueTeamId  : teamId,
+          leaguePlayerId: playerId,
+          draftRound    : Math.ceil(pickNumber / teamCount),
+          draftPick     : pickNumber
+        })
+
+        pickNumber += 1
+      }
+
+      const pickWithFallback = (teamId: string, position?: PlayerPositionType) => {
+        return (
+          _pickPlayer(available, teamStars, teamId, teamStarLimits, position, variance, true) ??
+          _pickPlayer(available, teamStars, teamId, teamStarLimits, position, variance, false) ??
+          _pickPlayer(available, teamStars, teamId, teamStarLimits, undefined, variance, true) ??
+          _pickPlayer(available, teamStars, teamId, teamStarLimits, undefined, variance, false)
+        )
+      }
+
+      // Fill required position slots first, then add flex slots.
+      for (const position of POSITION_ORDER) {
+        for (let round = 0; round < targets[position]; round += 1) {
+          for (const team of _shuffle(leagueTeams)) {
+            const player = pickWithFallback(team.id, position)
+            if (player) addPick(team.id, player.id)
+          }
+        }
+      }
+
+      for (let round = 0; round < flexSlots; round += 1) {
+        for (const team of _shuffle(leagueTeams)) {
+          const player = pickWithFallback(team.id)
+          if (player) addPick(team.id, player.id)
+        }
+      }
+
+      if (rosterRows.length) {
+        await tx.insert(myLeagueRosters).values(rosterRows)
+      }
+      for (const team of leagueTeams.filter(team => team.isCpu)) {
+        const rosterIds = new Set(rosterRows.filter(row => row.leagueTeamId === team.id).map(row => row.leaguePlayerId))
+        const roster = leaguePlayers.filter(player => rosterIds.has(player.id))
+        // Small diagnostic drafts or an insufficient active roster remain visibly unready.
+        if (roster.filter(player => player.status !== 'Inactive').length >= 5) {
+          await tx.update(myLeagueTeams).set({ lineup: autoLeagueLineup(roster) }).where(eq(myLeagueTeams.id, team.id))
+        }
+      }
+      const startedAt = new Date()
+      await tx.update(myLeagues).set({ status: 'locked', ...(options.startNow === true ? { draftStartAt: startedAt } : {}) }).where(eq(myLeagues.id, leagueId))
+      await tx.update(myLeagueMembership).set({ status: 'expired', expiresAt: startedAt, updatedAt: startedAt }).where(and(eq(myLeagueMembership.leagueId, leagueId), eq(myLeagueMembership.status, 'pending')))
+
+
+      return {
+        leagueId,
+        teams: teamCount,
+        rosterSize,
+        drafted       : rosterRows.length,
+        unassigned    : Math.max(0, leaguePlayers.length - rosterRows.length),
+        bonusStarTeams: bonusTeams,
+      }
+
+    })
+  },
+
+  async updateMyLeagueById(myLeagueId: string, data: Partial<DrizzleMyLeague>) {
+    return this.updateMyLeague(myLeagueId, data)
   },
 
   async remove(myLeagueId: string, actorUser: Partial<DrizzleUser>): Promise<void> {

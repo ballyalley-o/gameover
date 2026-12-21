@@ -1,7 +1,7 @@
 import { boolean } from 'drizzle-orm/pg-core';
 import { db, GLOBAL } from 'gameover'
 import { and, eq, ilike, isNull } from 'drizzle-orm'
-import { myLeagueMembership, myLeagues, myLeagueTeams, users } from 'db/schema'
+import { myLeagueMembership, myLeagues, myLeagueTeams, myLeagueGames, users } from 'db/schema'
 import { ErrorResponse } from 'middleware'
 import type { DrizzleMyLeagueTeam, DrizzleUser, NewDrizzleMyLeagueTeam } from 'types/schema'
 import { CODE, RESPONSE } from 'constant'
@@ -123,65 +123,73 @@ export const myLeagueTeamService = {
     },
 
     async selectTeam(myLeagueId: string, actorUserId: string, teamKey: string, myLeagueTeamId: string) {
-        if (!myLeagueId || !actorUserId || !myLeagueTeamId) {
+        if (!myLeagueId || !actorUserId || !myLeagueTeamId || !teamKey) {
           throw new ErrorResponse(RESPONSE.ERROR[400], CODE.BAD_REQUEST)
         }
+        return db.transaction(async (tx) => {
+          const [league] = await tx.select().from(myLeagues).where(eq(myLeagues.id, myLeagueId)).for('update')
+          if (!league) throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
+          if (league.status !== 'pending' || (league.draftStartAt && league.draftStartAt <= new Date())) {
+            throw new ErrorResponse('Team selection is closed', CODE.CONFLICT)
+          }
 
-        const [membership] = await db
-          .select({ status: myLeagueMembership.status })
-          .from(myLeagueMembership)
-          .where(and(eq(myLeagueMembership.leagueId, myLeagueId), eq(myLeagueMembership.userId, actorUserId)))
+          const [membership] = await tx
+            .select({ status: myLeagueMembership.status })
+            .from(myLeagueMembership)
+            .where(and(eq(myLeagueMembership.leagueId, myLeagueId), eq(myLeagueMembership.userId, actorUserId)))
 
-        if (!membership || membership.status !== 'accepted') {
-          throw new ErrorResponse(RESPONSE.ERROR[401], CODE.UNAUTHORIZED)
-        }
+          if (!membership || membership.status !== 'accepted') {
+            throw new ErrorResponse(RESPONSE.ERROR[401], CODE.UNAUTHORIZED)
+          }
 
-        const [existingTeam] = await db
-          .select({ id: myLeagueTeams.id })
-          .from(myLeagueTeams)
-          .where(and(eq(myLeagueTeams.leagueId, myLeagueId), eq(myLeagueTeams.ownerUserId, actorUserId)))
+          const [existingTeam] = await tx
+            .select({ id: myLeagueTeams.id })
+            .from(myLeagueTeams)
+            .where(and(eq(myLeagueTeams.leagueId, myLeagueId), eq(myLeagueTeams.ownerUserId, actorUserId)))
 
-        if (existingTeam) {
-          throw new ErrorResponse(transl('error.user_has_team'), CODE.CONFLICT)
-        }
+          if (existingTeam) {
+            throw new ErrorResponse(transl('error.user_has_team'), CODE.CONFLICT)
+          }
 
-        const [team] = await db
-          .select({ id: myLeagueTeams.id, ownerUserId: myLeagueTeams.ownerUserId, isCpu: myLeagueTeams.isCpu, teamKey: myLeagueTeams.key })
-          .from(myLeagueTeams)
-          .where(and(eq(myLeagueTeams.leagueId, myLeagueId), eq(myLeagueTeams.id, myLeagueTeamId)))
+          const [team] = await tx
+            .select({ id: myLeagueTeams.id, ownerUserId: myLeagueTeams.ownerUserId, isCpu: myLeagueTeams.isCpu, teamKey: myLeagueTeams.key })
+            .from(myLeagueTeams)
+            .where(and(eq(myLeagueTeams.leagueId, myLeagueId), eq(myLeagueTeams.id, myLeagueTeamId)))
 
-        if (!team) {
-          throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
-        }
+          if (!team) {
+            throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
+          }
 
-        if (team.ownerUserId) {
-          throw new ErrorResponse(transl('error.team_already_selected'), CODE.CONFLICT)
-        }
+          if (team.ownerUserId) {
+            throw new ErrorResponse(transl('error.team_already_selected'), CODE.CONFLICT)
+          }
 
-        if (team.isCpu) {
-          throw new ErrorResponse(transl('error.cpu_cannot_be_selected'), CODE.CONFLICT)
-        }
+          if (team.isCpu) {
+            throw new ErrorResponse(transl('error.cpu_cannot_be_selected'), CODE.CONFLICT)
+          }
 
-        const [updated] = await db
-          .update(myLeagueTeams)
-          .set({ ownerUserId: actorUserId, updatedAt: new Date() })
-          .where(
-            and(
-              eq(myLeagueTeams.leagueId, myLeagueId),
-              eq(myLeagueTeams.id, myLeagueTeamId),
-              eq(myLeagueTeams.key, teamKey),
-              isNull(myLeagueTeams.ownerUserId),
-              eq(myLeagueTeams.isCpu, false),
-            ),
-          )
-          .returning()
+          const [updated] = await tx
+            .update(myLeagueTeams)
+            .set({ ownerUserId: actorUserId, updatedAt: new Date() })
+            .where(
+              and(
+                eq(myLeagueTeams.leagueId, myLeagueId),
+                eq(myLeagueTeams.id, myLeagueTeamId),
+                eq(myLeagueTeams.key, teamKey),
+                isNull(myLeagueTeams.ownerUserId),
+                eq(myLeagueTeams.isCpu, false),
+              ),
+            )
+            .returning()
 
 
-        if (!updated) {
-          throw new ErrorResponse(transl('error.team_already_selected'), CODE.CONFLICT)
-        }
+          if (!updated) {
+            throw new ErrorResponse(transl('error.team_already_selected'), CODE.CONFLICT)
+          }
 
-        return updated
+          return updated
+
+        })
     },
 
     async removeTeam(myLeagueId: string, myLeagueTeamId: string, user: Pick<DrizzleUser, 'id' | 'role'>): Promise<void> {
@@ -190,19 +198,18 @@ export const myLeagueTeamService = {
                 throw new ErrorResponse(transl('error.no_id'), CODE.BAD_GATEWAY)
             }
 
-            const [teamToRemove] = await db.select({ id: myLeagueTeams.id, ownerUserId: myLeagueTeams.ownerUserId }).from(myLeagueTeams).where(and(eq(myLeagueTeams.leagueId, myLeagueId) ,eq(myLeagueTeams.id, myLeagueTeamId)))
-            if (!teamToRemove) {
-                throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
-            }
-            const league = await ensureLeague(myLeagueId)
-            const isOwner = league.ownerUserId === user.id
-            const isAdmin = user.role === 'admin'
-
-            if ((teamToRemove.ownerUserId !== null || !isOwner) && !isAdmin) {
-                throw new ErrorResponse(RESPONSE.ERROR[403], CODE.UNAUTHORIZED)
-            }
-
-            await db.delete(myLeagueTeams).where(eq(myLeagueTeams.id, myLeagueTeamId))
+            await db.transaction(async tx => {
+                const [league] = await tx.select().from(myLeagues).where(eq(myLeagues.id, myLeagueId)).for('update')
+                if (!league) throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
+                const [teamToRemove] = await tx.select().from(myLeagueTeams).where(and(eq(myLeagueTeams.leagueId, myLeagueId), eq(myLeagueTeams.id, myLeagueTeamId))).for('update')
+                if (!teamToRemove) throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
+                const isOwner = league.ownerUserId === user.id
+                const isAdmin = user.role === 'admin'
+                if ((teamToRemove.ownerUserId !== null || !isOwner) && !isAdmin) throw new ErrorResponse(RESPONSE.ERROR[403], CODE.UNAUTHORIZED)
+                const [scheduled] = await tx.select({ id: myLeagueGames.id }).from(myLeagueGames).where(eq(myLeagueGames.leagueId, myLeagueId)).limit(1)
+                if (scheduled) throw new ErrorResponse('Teams cannot be removed after the season schedule is created.', CODE.CONFLICT)
+                await tx.delete(myLeagueTeams).where(and(eq(myLeagueTeams.leagueId, myLeagueId), eq(myLeagueTeams.id, myLeagueTeamId)))
+            })
         } catch (error) {
             if (error instanceof ErrorResponse) throw error
             if (error instanceof Error) {

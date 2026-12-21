@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, isNotNull, isNull, lte, sql } from 'drizzle-orm'
 import type { SelectedFields } from 'drizzle-orm'
 import { db } from 'gameover'
 import { ErrorResponse } from 'middleware'
@@ -63,6 +63,15 @@ const _expirePending = async (leagueId?: string) => {
 }
 
 export const myLeagueMembershipService = {
+  async self(userId: string) {
+    if (!userId) throw new ErrorResponse(RESPONSE.ERROR[401], CODE.UNAUTHORIZED)
+    await db.update(myLeagueMembership).set({ status: 'expired', updatedAt: new Date() }).where(and(
+      eq(myLeagueMembership.userId, userId), eq(myLeagueMembership.status, 'pending'), lte(myLeagueMembership.expiresAt, new Date())
+    ))
+    return db.select({ ...getTableColumns(myLeagueMembership), leagueName: myLeagues.name, ownerUserId: myLeagues.ownerUserId })
+      .from(myLeagueMembership).innerJoin(myLeagues, eq(myLeagueMembership.leagueId, myLeagues.id))
+      .where(eq(myLeagueMembership.userId, userId)).orderBy(desc(myLeagueMembership.createdAt))
+  },
   async getMemberAll(myLeagueId: string, actorUserId: string, status: MyLeagueMembershipStatus = 'accepted') {
     if (!myLeagueId || !actorUserId) {
       throw new ErrorResponse(RESPONSE.ERROR[400], CODE.BAD_REQUEST)
@@ -225,68 +234,46 @@ export const myLeagueMembershipService = {
       conditions.push(eq(myLeagueMembership.status, status))
     }
 
-    return db.select().from(myLeagueMembership).where(and(...conditions))
+    return db.select({ ...getTableColumns(myLeagueMembership), firstname: users.firstname, email: users.email }).from(myLeagueMembership).leftJoin(users, eq(myLeagueMembership.userId, users.id)).where(and(...conditions))
   },
 
   async respond(leagueId: string, membershipId: string, actorUserId: string, action: MyLeagueMembershipActionType) {
-    if (!leagueId || !membershipId || !actorUserId) {
+    if (!leagueId || !membershipId || !actorUserId || !['accept', 'decline'].includes(action)) {
       throw new ErrorResponse(RESPONSE.ERROR[400], CODE.BAD_REQUEST)
     }
-
-    const [membership] = await db
-      .select({
-        id       : myLeagueMembership.id,
-        userId   : myLeagueMembership.userId,
-        source   : myLeagueMembership.source,
-        status   : myLeagueMembership.status,
-        expiresAt: myLeagueMembership.expiresAt,
-        leagueId : myLeagueMembership.leagueId,
-      })
-      .from(myLeagueMembership)
-      .where(and(eq(myLeagueMembership.id, membershipId), eq(myLeagueMembership.leagueId, leagueId)))
-
-    if (!membership) {
-      throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
-    }
-
-    const now = new Date()
-    if (membership.status === 'pending' && membership.expiresAt && membership.expiresAt <= now) {
-      await db.update(myLeagueMembership).set({ status: 'expired', updatedAt: now }).where(eq(myLeagueMembership.id, membership.id))
-      throw new ErrorResponse(transl('message.membership_expired'), CODE.CONFLICT)
-    }
-
-    if (membership.status === 'expired') {
-      throw new ErrorResponse(transl('message.membership_expired'), CODE.CONFLICT)
-    }
-
-    if (membership.status !== 'pending') {
-      throw new ErrorResponse(transl('message.membership_processed'), CODE.CONFLICT)
-    }
-
-    const league   = await ensureLeague(leagueId)
-    const isOwner  = league.ownerUserId === actorUserId
-    const isMember = membership.userId  === actorUserId
-
-    if (membership.source === 'invite' && !isMember) {
-      throw new ErrorResponse(RESPONSE.ERROR[403], CODE.FORBIDDEN)
-    }
-
-    if (membership.source === 'request' && !isOwner) {
-      throw new ErrorResponse(RESPONSE.ERROR[403], CODE.FORBIDDEN)
-    }
-
-    if (membership.source === 'system') {
-      throw new ErrorResponse(RESPONSE.ERROR[403], CODE.FORBIDDEN)
-    }
-
-    const nextStatus = action === 'accept' ? 'accepted' : 'declined'
-    const [updated]  = await db
-      .update(myLeagueMembership)
-      .set({ status: nextStatus, updatedAt: new Date() })
-      .where(eq(myLeagueMembership.id, membership.id))
-      .returning()
-
-    return updated
+    await _expirePending(leagueId)
+    return db.transaction(async (tx) => {
+      const [league] = await tx.select().from(myLeagues).where(eq(myLeagues.id, leagueId)).for('update')
+      if (!league) throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
+      const [membership] = await tx.select().from(myLeagueMembership).where(and(
+        eq(myLeagueMembership.id, membershipId), eq(myLeagueMembership.leagueId, leagueId)
+      )).for('update')
+      if (!membership) throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
+      if ((membership.source === 'invite' && membership.userId !== actorUserId) ||
+          (membership.source === 'request' && league.ownerUserId !== actorUserId) || membership.source === 'system') {
+        throw new ErrorResponse(RESPONSE.ERROR[403], CODE.FORBIDDEN)
+      }
+      if (membership.status !== 'pending' || (membership.expiresAt && membership.expiresAt <= new Date())) {
+        throw new ErrorResponse(transl('message.membership_processed'), CODE.CONFLICT)
+      }
+      if (action === 'accept') {
+        if (league.status === 'active' || league.status === 'finished' || league.status === 'locked' || (league.draftStartAt && league.draftStartAt <= new Date())) {
+          throw new ErrorResponse(transl('message.draft_started'), CODE.CONFLICT)
+        }
+        if (league.maxUser != null) {
+          const [count] = await tx.select({ count: sql<number>`count(*)` }).from(myLeagueMembership).where(and(
+            eq(myLeagueMembership.leagueId, leagueId), eq(myLeagueMembership.status, 'accepted')
+          ))
+          if (Number(count.count) >= league.maxUser) {
+            throw new ErrorResponse(transl('error.league_full'), CODE.UNPROCESSABLE_ENTITY)
+          }
+        }
+      }
+      const [updated] = await tx.update(myLeagueMembership).set({
+        status: action === 'accept' ? 'accepted' : 'declined', updatedAt: new Date()
+      }).where(and(eq(myLeagueMembership.id, membershipId), eq(myLeagueMembership.status, 'pending'))).returning()
+      return updated
+    })
   },
 
   async expirePending(leagueId?: string) {

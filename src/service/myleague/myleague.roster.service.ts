@@ -1,3 +1,4 @@
+import type { PlayerAppearance } from '../../security/player-appearance'
 import { db } from 'gameover'
 import { and, eq, getTableColumns, sql } from 'drizzle-orm'
 import { myLeaguePlayers, myLeagueRosters, myLeagues, myLeagueTeams } from 'db/schema'
@@ -10,6 +11,16 @@ import { ensureLeague } from './membership.service'
 
 const TAG = 'MyLeagueRoster.Service'
 export const myLeagueRosterService = {
+    async setAppearance(leagueId: string, playerId: string, appearance: PlayerAppearance | null) {
+        const [updated] = await db.update(myLeaguePlayers).set({ appearance }).where(and(eq(myLeaguePlayers.leagueId, leagueId), eq(myLeaguePlayers.id, playerId))).returning({ id: myLeaguePlayers.id, appearance: myLeaguePlayers.appearance })
+        if (!updated) throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
+        return updated
+    },
+    async setPortrait(leagueId: string, playerId: string, photoUrl: string | null) {
+        const [updated] = await db.update(myLeaguePlayers).set({ photoUrl }).where(and(eq(myLeaguePlayers.leagueId, leagueId), eq(myLeaguePlayers.id, playerId))).returning({ id: myLeaguePlayers.id, photoUrl: myLeaguePlayers.photoUrl })
+        if (!updated) throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
+        return updated
+    },
     async list(myLeagueId: string, actorUser: Pick<DrizzleUser, 'id' | 'role'>): Promise<DrizzleMyLeagueRoster[] | undefined> {
         try {
             const conditions = [eq(myLeagueRosters.leagueId, myLeagueId)]
@@ -33,20 +44,16 @@ export const myLeagueRosterService = {
                 throw new ErrorResponse(transl('error.no_id'), CODE.BAD_REQUEST)
             }
 
-            const  myLeagueRosterPlayerAll = await db.select({ id: myLeagueRosters.id, playerId: myLeagueRosters.leaguePlayerId }).from(myLeagueRosters).where(and(eq(myLeagueRosters.leagueId, myLeagueId),  eq(myLeagueRosters.leagueTeamId, myLeagueTeamId)))
+            return db.select({
+              ...getTableColumns(myLeaguePlayers),
+              name: sql<string>`concat(${myLeaguePlayers.firstname}, ' ', ${myLeaguePlayers.lastname})`,
+              position: myLeaguePlayers.positions,
+              draftRound: myLeagueRosters.draftRound,
+              draftPick: myLeagueRosters.draftPick,
+            }).from(myLeagueRosters).innerJoin(myLeaguePlayers, and(
+              eq(myLeaguePlayers.id, myLeagueRosters.leaguePlayerId), eq(myLeaguePlayers.leagueId, myLeagueId)
+            )).where(and(eq(myLeagueRosters.leagueId, myLeagueId), eq(myLeagueRosters.leagueTeamId, myLeagueTeamId)))
 
-            if (!myLeagueRosterPlayerAll) {
-                throw new ErrorResponse(RESPONSE.ERROR[404], CODE.NOT_FOUND)
-            }
-
-            let players = []
-
-            for (const _p of myLeagueRosterPlayerAll) {
-                const [rosterPlayer] = await db.select({ id: myLeaguePlayers.id, name:  sql`concat(${myLeaguePlayers.firstname}, ' ', ${myLeaguePlayers.lastname})`, overall: myLeaguePlayers.overall, position: myLeaguePlayers.positions }).from(myLeaguePlayers).where(eq(myLeaguePlayers.id, _p.playerId))
-                players.push(rosterPlayer)
-            }
-
-            return players
         } catch (error) {
             if (error instanceof ErrorResponse) throw error
             if (error instanceof Error) {
