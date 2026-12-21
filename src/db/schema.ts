@@ -1,5 +1,9 @@
+import { sql } from 'drizzle-orm'
+import type { LeagueGameResult } from '../service/myleague/season-model'
+import type { LeagueLineupSlot } from '../service/myleague/lineup-model'
+import type { PlayerAppearance } from '../security/player-appearance'
 import type { LineupSlot } from 'types/game'
-import { pgEnum, pgTable, boolean, index, integer, jsonb, smallint, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core'
+import { pgEnum, pgTable, boolean, check, foreignKey, index, integer, jsonb, smallint, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core'
 
 const  _SALARY_CAP_DEFAULT = 136000000
 
@@ -40,6 +44,9 @@ export const users = pgTable('users', {
 export const players = pgTable('players', {
   id          : uuid('id').defaultRandom().primaryKey(),
   playerId    : varchar('player_id', { length: 64 }).notNull(),
+  nbaPlayerId : integer('nba_player_id'),
+  photoUrl    : varchar('photo_url', { length: 1000 }),
+  appearance  : jsonb('appearance').$type<PlayerAppearance>(),
   firstname   : varchar('first_name', { length: 255 }).notNull(),
   lastname    : varchar('last_name', { length: 255 }).notNull(),
   archetype   : archetypeEnum('archetype').default('unknown'),
@@ -120,6 +127,7 @@ export const myLeagues = pgTable('my_leagues', {
   seasonStartAt: timestamp('season_start_at', { withTimezone: false, mode: 'date' }),
   createdAt    : timestamp('created_at', { withTimezone: false, mode: 'date' }).notNull().defaultNow(),
   maxUser      : smallint('max_user'),
+  rosterSize   : smallint('roster_size').notNull().default(12),
   updatedAt    : timestamp('updated_at', { withTimezone: false, mode: 'date' }).notNull().defaultNow().$onUpdate(() => new Date()),
 }, (table) => ({
   ownerIdx: index('idx_my_leagues_owner').on(table.ownerUserId),
@@ -143,13 +151,39 @@ export const myLeagueTeams = pgTable('my_league_teams', {
   logoUrl        : varchar('logo_url', { length: 255 }),
   wordmarkUrl    : varchar('wordmark_url', { length: 255 }),
   isCpu          : boolean('is_cpu').notNull().default(false),
+  lineup         : jsonb('lineup').$type<LeagueLineupSlot[]>(),
   createdAt      : timestamp('created_at', { withTimezone: false, mode: 'date' }).notNull().defaultNow(),
   updatedAt      : timestamp('updated_at', { withTimezone: false, mode: 'date' }).notNull().defaultNow().$onUpdate(() => new Date()),
 }, (table) => ({
   leagueIdx       : index('idx_my_league_teams_league').on(table.leagueId),
   ownerIdx        : index('idx_my_league_teams_owner').on(table.ownerUserId),
+  leagueOwnerUq   : uniqueIndex('uq_my_league_teams_league_owner').on(table.leagueId, table.ownerUserId),
+  leagueIdUq      : uniqueIndex('uq_my_league_teams_league_id').on(table.leagueId, table.id),
   leagueKey       : uniqueIndex('uq_my_league_teams_league_key').on(table.leagueId, table.key),
   leagueBaseTeamUq: uniqueIndex('uq_my_league_teams_league_base_team').on(table.leagueId, table.baseTeamId),
+}))
+
+export const myLeagueGames = pgTable('my_league_games', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  leagueId: uuid('league_id').notNull().references(() => myLeagues.id, { onDelete: 'cascade' }),
+  round: integer('round').notNull(),
+  gameNumber: integer('game_number').notNull(),
+  homeTeamId: uuid('home_team_id').notNull(),
+  awayTeamId: uuid('away_team_id').notNull(),
+  status: gameStatusEnum('status').notNull().default('scheduled'),
+  homeScore: integer('home_score'),
+  awayScore: integer('away_score'),
+  simSeed: integer('sim_seed'),
+  result: jsonb('result').$type<LeagueGameResult>(),
+  playedAt: timestamp('played_at', { mode: 'date' }),
+  createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
+}, table => ({
+  leagueNumber: uniqueIndex('uq_my_league_games_number').on(table.leagueId, table.gameNumber),
+  leagueStatus: index('idx_my_league_games_status').on(table.leagueId, table.status),
+  homeLeague: foreignKey({ columns: [table.leagueId, table.homeTeamId], foreignColumns: [myLeagueTeams.leagueId, myLeagueTeams.id] }).onDelete('cascade'),
+  awayLeague: foreignKey({ columns: [table.leagueId, table.awayTeamId], foreignColumns: [myLeagueTeams.leagueId, myLeagueTeams.id] }).onDelete('cascade'),
+  differentTeams: check('ck_my_league_games_different_teams', sql`${table.homeTeamId} <> ${table.awayTeamId}`),
+  validResult: check('ck_my_league_games_result', sql`(${table.status} = 'scheduled' AND ${table.homeScore} IS NULL AND ${table.awayScore} IS NULL AND ${table.result} IS NULL) OR (${table.status} = 'completed' AND ${table.homeScore} IS NOT NULL AND ${table.awayScore} IS NOT NULL AND ${table.homeScore} >= 0 AND ${table.awayScore} >= 0 AND ${table.homeScore} <> ${table.awayScore} AND ${table.result} IS NOT NULL AND ${table.simSeed} IS NOT NULL AND ${table.playedAt} IS NOT NULL)`),
 }))
 
 export const myLeaguePlayers = pgTable('my_league_players', {
@@ -157,6 +191,9 @@ export const myLeaguePlayers = pgTable('my_league_players', {
   leagueId    : uuid('league_id').notNull().references(() => myLeagues.id, { onDelete: 'cascade' }),
   basePlayerId: uuid('base_player_id').references(() => players.id, { onDelete: 'set null' }),
   playerId    : varchar('player_id', { length: 64 }).notNull(),
+  nbaPlayerId : integer('nba_player_id'),
+  photoUrl    : varchar('photo_url', { length: 1000 }),
+  appearance  : jsonb('appearance').$type<PlayerAppearance>(),
   firstname   : varchar('first_name', { length: 255 }).notNull(),
   lastname    : varchar('last_name', { length: 255 }).notNull(),
   archetype   : archetypeEnum('archetype').default('unknown'),
@@ -180,6 +217,7 @@ export const myLeaguePlayers = pgTable('my_league_players', {
 }, (table) => ({
   leagueIdx: index('idx_my_league_players_league').on(table.leagueId),
   baseIdx  : index('idx_my_league_players_base').on(table.basePlayerId),
+  leagueIdUq: uniqueIndex('uq_my_league_players_league_id').on(table.leagueId, table.id),
 }))
 
 export const myLeagueRosters = pgTable('my_league_rosters', {
@@ -197,6 +235,8 @@ export const myLeagueRosters = pgTable('my_league_rosters', {
   playerIdx     : index('idx_my_league_rosters_player').on(table.leaguePlayerId),
   leaguePlayerUq: uniqueIndex('uq_my_league_rosters_league_player').on(table.leagueId, table.leaguePlayerId),
   leagueTeamUq  : uniqueIndex('uq_my_league_rosters_team_player').on(table.leagueTeamId, table.leaguePlayerId),
+  teamLeagueFk: foreignKey({ name: 'fk_roster_team_league', columns: [table.leagueId, table.leagueTeamId], foreignColumns: [myLeagueTeams.leagueId, myLeagueTeams.id] }).onDelete('cascade'),
+  playerLeagueFk: foreignKey({ name: 'fk_roster_player_league', columns: [table.leagueId, table.leaguePlayerId], foreignColumns: [myLeaguePlayers.leagueId, myLeaguePlayers.id] }).onDelete('cascade'),
 }))
 
 export const myLeagueMembership = pgTable('my_league_memberships', {

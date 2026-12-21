@@ -1,3 +1,4 @@
+import { playerAppearanceSchema } from '../../security/player-appearance'
 import { createInsertSchema, createSelectSchema } from 'drizzle-zod'
 import { players } from 'db/schema'
 import { z } from 'zod'
@@ -18,6 +19,9 @@ const archetypeEnum = z.enum([
 export const playerSelectSchema = createSelectSchema(players)
 export const playerInsertSchema = createInsertSchema(players, {
  playerId    : () => z.union([z.string(), z.number()]).transform((v) => v.toString()),
+ appearance  : () => playerAppearanceSchema.nullable().optional(),
+ nbaPlayerId : () => z.number().int().positive().nullable().optional(),
+ photoUrl    : () => z.url().refine(value => value.startsWith('https://'), 'Portraits must use HTTPS').nullable().optional(),
  firstname   : (schema) => schema.min(1).max(255),
  lastname    : (schema) => schema.min(1).max(255),
  archetype   : archetypeEnum,
