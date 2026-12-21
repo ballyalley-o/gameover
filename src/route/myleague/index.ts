@@ -1,3 +1,5 @@
+import seasonRoute from './season'
+import lineupRoute from './lineup'
 import { Application } from 'express'
 import { MODULE, PATH_PARAM } from 'config/dir'
 import { combine } from 'utility'
@@ -12,5 +14,7 @@ export const linkMyLeagueRoute = (app: Application, apiVer: string) => {
     app.use(combine(base, PATH_PARAM.ROOT), myLeagueRoute)
     app.use(combine(base, PATH_PARAM.MY_LEAGUE_ID), membershipRoute)
     app.use(combine(base, PATH_PARAM.MY_LEAGUE_ID, PATH_PARAM.TEAM), teamRoute)
+    app.use(combine(base, PATH_PARAM.MY_LEAGUE_ID, 'season'), seasonRoute)
+    app.use(combine(base, PATH_PARAM.MY_LEAGUE_ID, 'lineup'), lineupRoute)
     app.use(combine(base, PATH_PARAM.MY_LEAGUE_ID, PATH_PARAM.ROSTER), rosterRoute)
 }

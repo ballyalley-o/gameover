@@ -2,10 +2,12 @@ import { Router } from 'express'
 import { MyLeagueRosterController } from 'controller'
 import { combinePathParam, PATH_PARAM } from 'config/dir'
 import { protect } from 'middleware'
-import { leagueMember } from '../../middleware/league-owner'
+import { leagueMember, leagueOwner } from '../../middleware/league-owner'
 
 const router = Router({ mergeParams: true })
 router.use(protect, leagueMember)
+router.patch('/player/:playerId/appearance', leagueOwner, MyLeagueRosterController.appearance)
+router.patch('/player/:playerId/portrait', leagueOwner, MyLeagueRosterController.portrait)
 
 router
     .route(PATH_PARAM.ROOT)

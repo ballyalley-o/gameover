@@ -6,6 +6,8 @@ import { leagueOwner, leagueMember } from '../../middleware/league-owner'
 
 const router = Router({ mergeParams: true })
 
+router.get('/membership/self', protect, MyLeagueController.memberships)
+
 router
     .route(PATH_PARAM.ROOT)
     .get(protect, MyLeagueController.list)
