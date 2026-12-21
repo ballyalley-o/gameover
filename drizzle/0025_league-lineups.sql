@@ -1,0 +1,1 @@
+ALTER TABLE "my_league_teams" ADD COLUMN "lineup" jsonb;
