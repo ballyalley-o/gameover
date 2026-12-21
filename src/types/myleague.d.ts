@@ -20,11 +20,15 @@ declare type CreateMyLeaguePayloadType = {
   draftStartAt    ?: string | Date
   seasonStartAt   ?: string | Date
   includeBaseTeams?: boolean
+  cpuTeamCount    ?: number
+  rosterSize      ?: number
+  maxUser         ?: number
   teamCount       ?: number
   ownerTeam       ?: OwnerTeamInputType
 }
 
 declare type DraftOptionType = {
+  startNow        ?: boolean
   rosterSize     ?: number
   positionTargets?: Partial<Record<PlayerPositionType, number>>
   starThreshold  ?: number

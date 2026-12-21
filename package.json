@@ -14,7 +14,9 @@
     "test": "npm run test:unit",
     "test:watch": "jest --config jest.unit.config.cjs --watch",
     "test:unit": "jest --config jest.unit.config.cjs --runInBand",
-    "test:integration": "jest --config jest.config.ts --runInBand"
+    "test:integration": "jest --config jest.config.ts --runInBand",
+    "test:postgres": "node cli/test-postgres.mjs",
+    "db:migrate": "npm run build && node cli/migrate-postgres.mjs"
   },
   "author": "Bally Lomibao <work@ballylomibao.com>",
   "license": "MIT",
