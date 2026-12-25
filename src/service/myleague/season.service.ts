@@ -1,20 +1,38 @@
 import { randomInt } from 'node:crypto'
-import { and, asc, eq, getTableColumns } from 'drizzle-orm'
+import { and, asc, eq, getTableColumns, sql } from 'drizzle-orm'
 import { db } from 'gameover'
 import { myLeagues, myLeagueTeams, myLeagueGames } from 'db/schema'
 import { ErrorResponse } from 'middleware'
 import { CODE } from 'constant'
 import { rosterFor } from './lineup.service'
 import { autoLeagueLineup, lineupIssues } from './lineup-model'
-import { leagueStandings, roundRobin, simulateLeagueGame } from './season-model'
+import { leagueStandings, roundRobin } from './season-model'
+
+import { tipOff, finishPossession, simulateRemaining } from './live-game'
+
+function publicGame({
+  live,
+  simSeed: _seed,
+  ...game
+}: typeof myLeagueGames.$inferSelect) {
+  return {
+    ...game,
+    live: live ? { box: live.box, play: live.play, recent: live.recent } : null,
+  }
+}
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 type Actor = { id: string; role: string }
 const {
   result: _result,
   simSeed: _simSeed,
-  ...summaryColumns
+  live: _live,
+  ...columns
 } = getTableColumns(myLeagueGames)
+const summaryColumns = {
+  ...columns,
+  inProgress: sql<boolean>`${myLeagueGames.live} is not null`.as('in_progress'),
+}
 const fail = (message: string, code: CODE = CODE.CONFLICT) =>
   new ErrorResponse(message, code)
 const canManage = (league: typeof myLeagues.$inferSelect, actor: Actor) =>
@@ -64,7 +82,9 @@ export const leagueSeasonService = {
       const next = games.find((g) => g.status === 'scheduled')
       const readiness = []
       for (const team of teams.filter(
-        (t) => t.id === next?.homeTeamId || t.id === next?.awayTeamId
+        (t) =>
+          !next?.inProgress &&
+          (t.id === next?.homeTeamId || t.id === next?.awayTeamId)
       )) {
         const roster = await rosterFor(tx, leagueId, team.id)
         const autoManaged = team.isCpu || !team.ownerUserId
@@ -165,14 +185,19 @@ export const leagueSeasonService = {
         throw fail('Game not found in this league', CODE.NOT_FOUND)
       const [next] = await nextGame(tx, leagueId)
       return {
-        game,
+        game: publicGame(game),
         nextGameId: next?.id ?? null,
         canManage: canManage(league, actor),
         leagueName: league.name,
       }
     })
   },
-  async play(leagueId: string, gameId: string, actor: Actor) {
+  async play(
+    leagueId: string,
+    gameId: string,
+    actor: Actor,
+    action?: number | 'finish'
+  ) {
     return db.transaction(async (tx) => {
       const league = await managedLeague(tx, leagueId, actor)
       const [game] = await tx
@@ -187,13 +212,52 @@ export const leagueSeasonService = {
         .for('update')
       if (!game) throw fail('Game not found in this league', CODE.NOT_FOUND)
       // A retried request always returns this result; it never advances a second game.
-      if (game.status === 'completed') return game
+      if (game.status === 'completed') return publicGame(game)
       if (league.status === 'finished') throw fail('This season has finished')
       const [next] = await nextGame(tx, leagueId)
       if (!next || next.id !== game.id)
         throw fail(
           'Play the earlier scheduled game first. Refresh the schedule.'
         )
+      if (game.live) {
+        // Only the explicit finish action can advance more than one possession.
+        if (action === undefined) return publicGame(game)
+        if (action !== 'finish') {
+          if (action < game.live.play.sequence) return publicGame(game)
+          if (action !== game.live.play.sequence)
+            throw fail('Refresh to resume the current possession.')
+        }
+        const result =
+          action === 'finish'
+            ? simulateRemaining(game.live, game.simSeed!)
+            : finishPossession(game.live, game.simSeed!)
+        const [updated] = await tx
+          .update(myLeagueGames)
+          .set(
+            result
+              ? {
+                  status: 'completed',
+                  homeScore: result.home.score,
+                  awayScore: result.away.score,
+                  live: null,
+                  result,
+                  playedAt: new Date(),
+                }
+              : { live: game.live }
+          )
+          .where(eq(myLeagueGames.id, game.id))
+          .returning()
+        if (result) {
+          const [upcoming] = await nextGame(tx, leagueId)
+          if (!upcoming)
+            await tx
+              .update(myLeagues)
+              .set({ status: 'finished' })
+              .where(eq(myLeagues.id, leagueId))
+        }
+        return publicGame(updated)
+      }
+      if (action !== undefined) throw fail('Start this game first.')
       const load = async (teamId: string) => {
         const [team] = await tx
           .select()
@@ -238,29 +302,19 @@ export const leagueSeasonService = {
       const home = await load(game.homeTeamId)
       const away = await load(game.awayTeamId)
       const seed = randomInt(1, 2147483647)
-      const result = simulateLeagueGame(home, away, seed)
-      const now = new Date()
       const [updated] = await tx
         .update(myLeagueGames)
-        .set({
-          status: 'completed',
-          homeScore: result.home.score,
-          awayScore: result.away.score,
-          simSeed: seed,
-          result,
-          playedAt: now,
-        })
+        .set({ simSeed: seed, live: tipOff(home, away, seed) })
         .where(eq(myLeagueGames.id, game.id))
         .returning()
-      const [upcoming] = await nextGame(tx, leagueId)
       await tx
         .update(myLeagues)
         .set({
-          status: upcoming ? 'active' : 'finished',
-          seasonStartAt: league.seasonStartAt ?? now,
+          status: 'active',
+          seasonStartAt: league.seasonStartAt ?? new Date(),
         })
         .where(eq(myLeagues.id, leagueId))
-      return updated
+      return publicGame(updated)
     })
   },
 }
