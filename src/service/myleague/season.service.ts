@@ -1,3 +1,4 @@
+import { refreshStatistics } from './statistics.service'
 import { randomInt }                               from 'node:crypto'
 import { and, asc, eq, getTableColumns, sql }      from 'drizzle-orm'
 import { db }                                      from 'gameover'
@@ -248,6 +249,7 @@ export const leagueSeasonService = {
           .where(eq(myLeagueGames.id, game.id))
           .returning()
         if (result) {
+          await refreshStatistics(tx, leagueId)
           const [upcoming] = await nextGame(tx, leagueId)
           if (!upcoming)
             await tx

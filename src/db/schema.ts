@@ -1,3 +1,4 @@
+import type { AwardProfile, StatisticsSnapshot } from '../service/myleague/statistics-model'
 import type { ExhibitionConfig } from '../service/exhibition-model'
 import type { LiveGame } from '../service/myleague/live-game'
 import { sql } from 'drizzle-orm'
@@ -205,6 +206,7 @@ export const myLeagueGames = pgTable('my_league_games', {
 export const myLeaguePlayers = pgTable('my_league_players', {
   id          : uuid('id').defaultRandom().primaryKey(),
   leagueId    : uuid('league_id').notNull().references(() => myLeagues.id, { onDelete: 'cascade' }),
+  awardProfile: jsonb('award_profile').$type<AwardProfile>(),
   basePlayerId: uuid('base_player_id').references(() => players.id, { onDelete: 'set null' }),
   playerId    : varchar('player_id', { length: 64 }).notNull(),
   nbaPlayerId : integer('nba_player_id'),
@@ -361,4 +363,14 @@ export const trades = pgTable('trades', {
 }, (table) => ({
   fromIdx: index('idx_trades_from_team').on(table.fromTeamId),
   toIdx  : index('idx_trades_to_team').on(table.toTeamId),
+}))
+
+export const myLeagueRankings = pgTable('my_league_rankings', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  leagueId: uuid('league_id').notNull().references(() => myLeagues.id, { onDelete: 'cascade' }),
+  gameNumber: integer('game_number').notNull(),
+  snapshot: jsonb('snapshot').$type<StatisticsSnapshot>().notNull(),
+  createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
+}, table => ({
+  leagueGame: uniqueIndex('uq_my_league_rankings_game').on(table.leagueId, table.gameNumber),
 }))

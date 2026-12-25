@@ -1,3 +1,4 @@
+import { seasonStatisticsService } from '../../service/myleague/statistics.service'
 import { Router, type Request }      from 'express'
 import { z }                         from 'zod'
 import { protect, asyncHandler }     from 'middleware'
@@ -22,6 +23,20 @@ router.get(
   '/',
   handle((req) => leagueSeasonService.get(req.params.myLeagueId, req.user))
 )
+router.get('/statistics', handle(req => {
+  const query = z.object({ throughGame: z.coerce.number().int().positive().optional() }).strict().parse(req.query)
+  return seasonStatisticsService.get(req.params.myLeagueId, query.throughGame)
+}))
+router.get('/award-profiles', handle(req => seasonStatisticsService.profiles(req.params.myLeagueId)))
+router.put('/award-profiles/:playerId', leagueOwner, handle(req => {
+  const playerId = z.string().uuid().parse(req.params.playerId)
+  const average = z.number().finite().min(0).max(200)
+  const profile = z.object({
+    experience: z.number().int().min(0).max(50).nullable(),
+    previous: z.object({ games: z.number().int().min(1).max(200), points: average, rebounds: average, assists: average, steals: average, blocks: average, turnovers: average }).strict().nullable(),
+  }).strict().parse(req.body)
+  return seasonStatisticsService.profile(req.params.myLeagueId, playerId, profile)
+}))
 router.post(
   '/schedule',
   leagueOwner,
