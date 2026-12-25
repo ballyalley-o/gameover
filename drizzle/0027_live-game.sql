@@ -1,0 +1,1 @@
+ALTER TABLE "my_league_games" ADD COLUMN "live" jsonb;
