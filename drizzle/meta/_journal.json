@@ -204,6 +204,13 @@
       "when": 1797951849016,
       "tag": "0028_exhibition-games",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798150000000,
+      "tag": "0029_season-statistics",
+      "breakpoints": true
     }
   ]
 }
