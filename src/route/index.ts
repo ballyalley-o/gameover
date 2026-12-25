@@ -1,3 +1,4 @@
+import { linkExhibitionRoute } from "./exhibition"
 import { Application } from 'express'
 import { linkAuthRoute } from 'route/auth'
 import { linkNBARoute } from 'route/nba'
@@ -9,6 +10,7 @@ import { transl } from 'utility'
 
 const ROUTE_LINKER_MAIN: readonly RouteLinkerType[] = [
     linkAuthRoute,
+    linkExhibitionRoute,
     linkNBARoute,
     linkMyLeagueRoute,
     linkFeedRoute

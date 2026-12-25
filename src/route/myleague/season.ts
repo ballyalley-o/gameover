@@ -49,4 +49,35 @@ router.post(
     leagueSeasonService.play(req.params.myLeagueId, gameId(req), req.user)
   )
 )
+router.post(
+  '/games/:gameId/advance',
+  leagueOwner,
+  handle((req) => {
+    const { sequence } = z
+      .object({ sequence: z.number().int().positive() })
+      .strict()
+      .parse(req.body)
+    return leagueSeasonService.play(
+      req.params.myLeagueId,
+      gameId(req),
+      req.user,
+      sequence
+    )
+  })
+)
+router.post(
+  '/games/:gameId/finish',
+  leagueOwner,
+  handle((req) => {
+    z.object({})
+      .strict()
+      .parse(req.body ?? {})
+    return leagueSeasonService.play(
+      req.params.myLeagueId,
+      gameId(req),
+      req.user,
+      'finish'
+    )
+  })
+)
 export default router
