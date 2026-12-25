@@ -1,8 +1,8 @@
-import { and, eq, getTableColumns, sql } from 'drizzle-orm'
-import { db } from 'gameover'
-import { myLeagues, myLeagueTeams, myLeaguePlayers, myLeagueRosters } from 'db/schema'
-import { ErrorResponse } from 'middleware'
-import { CODE } from 'constant'
+import { db }                                                                        from 'gameover'
+import { and, eq, getTableColumns, sql }                                             from 'drizzle-orm'
+import { myLeagues, myLeagueTeams, myLeaguePlayers, myLeagueRosters }                from 'db/schema'
+import { ErrorResponse }                                                             from 'middleware'
+import { CODE }                                                                      from 'constant'
 import { autoLeagueLineup, leagueLineupSchema, lineupIssues, type LeagueLineupSlot } from './lineup-model'
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
@@ -19,9 +19,9 @@ export const leagueLineupService = {
     return db.transaction(async tx => {
       const [team] = await tx.select().from(myLeagueTeams).where(and(eq(myLeagueTeams.leagueId, leagueId), eq(myLeagueTeams.id, teamId)))
       if (!team) throw new ErrorResponse('Team not found in this league', CODE.NOT_FOUND)
-      const roster = await rosterFor(tx, leagueId, teamId)
-      const issues = team.lineup ? lineupIssues(team.lineup, roster) : ['Set your starting five and rotation.']
-      const cpus = await tx.select().from(myLeagueTeams).where(and(eq(myLeagueTeams.leagueId, leagueId), eq(myLeagueTeams.isCpu, true)))
+      const roster   = await rosterFor(tx, leagueId, teamId)
+      const issues   = team.lineup ? lineupIssues(team.lineup, roster) : ['Set your starting five and rotation.']
+      const cpus     = await tx.select().from(myLeagueTeams).where(and(eq(myLeagueTeams.leagueId, leagueId), eq(myLeagueTeams.isCpu, true)))
       const cpuTeams = []
       for (const cpu of cpus) {
         const cpuRoster = await rosterFor(tx, leagueId, cpu.id)

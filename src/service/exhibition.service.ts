@@ -1,9 +1,9 @@
-import { randomInt } from 'node:crypto'
-import { and, desc, eq, sql } from 'drizzle-orm'
-import { db } from 'gameover'
+import { db }                       from 'gameover'
+import { randomInt }                from 'node:crypto'
+import { and, desc, eq, sql }       from 'drizzle-orm'
 import { exhibitionGames as games } from 'db/schema'
-import { ErrorResponse } from 'middleware'
-import { CODE } from 'constant'
+import { ErrorResponse }            from 'middleware'
+import { CODE }                     from 'constant'
 import {
   exhibitionTeams,
   startExhibition,

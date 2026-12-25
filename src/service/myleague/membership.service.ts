@@ -1,10 +1,10 @@
+import { db }                                                          from 'gameover'
 import { and, desc, eq, getTableColumns, isNotNull, isNull, lte, sql } from 'drizzle-orm'
-import type { SelectedFields } from 'drizzle-orm'
-import { db } from 'gameover'
-import { ErrorResponse } from 'middleware'
-import { CODE, RESPONSE } from 'constant'
-import { myLeagues, myLeagueMembership, myLeagueTeams, users } from 'db/schema'
-import { transl } from 'utility'
+import type { SelectedFields }                                         from 'drizzle-orm'
+import { ErrorResponse }                                               from 'middleware'
+import { CODE, RESPONSE }                                              from 'constant'
+import { myLeagues, myLeagueMembership, myLeagueTeams, users }         from 'db/schema'
+import { transl }                                                      from 'utility'
 
 export async function ensureLeague<T extends SelectedFields<any, any> = {}>(myLeagueId: string, extendSelect?: T) {
   const [league] = await db

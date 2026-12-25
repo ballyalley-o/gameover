@@ -5,47 +5,47 @@ import {
   type TeamBox,
 } from './season-model'
 
-type Side = 'home' | 'away'
-type Rating = 'offense' | 'defense' | 'pace' | 'passing' | 'iq' | 'rebounding'
+type Side    = 'home' | 'away'
+type Rating  = 'offense' | 'defense' | 'pace' | 'passing' | 'iq' | 'rebounding'
 type Ratings = Record<Rating, number>
 
 // All player references are indexes into the immutable tip-off roster for that side.
 export interface Play {
   periodSeconds?: number
-  sequence: number
-  period: number
-  clock: number
-  seconds: number
-  shotClock: number
-  side: Side
-  home: number[]
-  away: number[]
-  handler: number
-  passer: number
-  shooter: number
-  defender: number
-  kind: 'turnover' | 'foul' | 'shot'
-  steal: boolean
-  block: boolean
-  three: boolean
-  freeThrows: boolean[]
-  points: number
-  assist: boolean
-  rebound: { side: Side; player: number } | null
+  sequence      : number
+  period        : number
+  clock         : number
+  seconds       : number
+  shotClock     : number
+  side          : Side
+  home          : number[]
+  away          : number[]
+  handler       : number
+  passer        : number
+  shooter       : number
+  defender      : number
+  kind          : 'turnover' | 'foul' | 'shot'
+  steal         : boolean
+  block         : boolean
+  three         : boolean
+  freeThrows    : boolean[]
+  points        : number
+  assist        : boolean
+  rebound       : { side: Side; player: number } | null
 }
 export interface GameRules {
-  minutes: number
-  neutral: boolean
+  minutes  : number
+  neutral  : boolean
   shotClock: number
-  era: '1980s' | '1990s' | 'Modern'
+  era      : '1980s' | '1990s' | 'Modern'
 }
 export interface LiveGame {
-  rules?: GameRules
-  box: LeagueGameResult
-  ratings: Record<Side, Ratings[]>
-  rotations: Record<Side, number[][]>
-  play: Play
-  recent: Play[]
+  rules    ?: GameRules
+  box       : LeagueGameResult
+  ratings   : Record<Side, Ratings[]>
+  rotations : Record<Side, number[][]>
+  play      : Play
+  recent    : Play[]
 }
 const other = (side: Side) => (side === 'home' ? 'away' : 'home')
 const clamp = (n: number, lo: number, hi: number) =>
@@ -89,10 +89,10 @@ function snapshot(team: SimTeam, duration: number) {
     }
   })
   const box: TeamBox = {
-    teamId: team.id,
-    name: team.name,
-    score: 0,
-    lineup: structuredClone(team.lineup),
+    teamId : team.id,
+    name   : team.name,
+    score  : 0,
+    lineup : structuredClone(team.lineup),
     players: team.lineup.map((s, i) => ({
       playerId: s.playerId,
       name: roster[i].name,
@@ -100,20 +100,20 @@ function snapshot(team: SimTeam, duration: number) {
         playerId: roster[i].playerId,
         appearance: roster[i].appearance,
       },
-      position: s.position,
-      minutes: s.minutes,
-      points: 0,
-      rebounds: 0,
-      assists: 0,
-      steals: 0,
-      blocks: 0,
+      position : s.position,
+      minutes  : s.minutes,
+      points   : 0,
+      rebounds : 0,
+      assists  : 0,
+      steals   : 0,
+      blocks   : 0,
       turnovers: 0,
-      fgm: 0,
-      fga: 0,
-      tpm: 0,
-      tpa: 0,
-      ftm: 0,
-      fta: 0,
+      fgm      : 0,
+      fga      : 0,
+      tpm      : 0,
+      tpa      : 0,
+      ftm      : 0,
+      fta      : 0,
     })),
   }
   return { box, ratings, rotation: rotation(team, duration) }
@@ -124,14 +124,14 @@ function plan(
   seed: number,
   previous?: Play
 ): Play {
-  const sequence = (previous?.sequence ?? 0) + 1
-  const rng = seededRandom(seed + Math.imul(sequence, 0x9e3779b1))
-  const newPeriod = !previous || previous.clock === previous.seconds
-  const period = (previous?.period ?? 0) + Number(newPeriod)
-  const minutes = state.rules?.minutes ?? 12
+  const sequence      = (previous?.sequence ?? 0) + 1
+  const rng           = seededRandom(seed + Math.imul(sequence, 0x9e3779b1))
+  const newPeriod     = !previous || previous.clock === previous.seconds
+  const period        = (previous?.period ?? 0) + Number(newPeriod)
+  const minutes       = state.rules?.minutes ?? 12
   const periodSeconds = period > 4 ? 300 : minutes * 60
-  const clock = newPeriod ? periodSeconds : previous.clock - previous.seconds
-  const minute =
+  const clock         = newPeriod ? periodSeconds : previous.clock - previous.seconds
+  const minute        =
     (period - 1) * minutes + Math.floor((periodSeconds - clock) / 60)
   const five = (side: Side) =>
     period > 4 ? [0, 1, 2, 3, 4] : state.rotations[side][minute]
@@ -141,30 +141,30 @@ function plan(
       ? 'home'
       : 'away'
     : (previous.rebound?.side ?? other(previous.side))
-  const defense = other(side)
-  const putback = !newPeriod && previous.side === side
+  const defense   = other(side)
+  const putback   = !newPeriod && previous.side === side
   const shotClock = putback ? 14 : (state.rules?.shotClock ?? 24)
-  const era = state.rules?.era
-  const choose = (team: Side, key: Rating, exclude?: number) => {
-    const pool = units[team].filter((i) => i !== exclude)
+  const era       = state.rules?.era
+  const choose    = (team: Side, key: Rating, exclude?: number) => {
+    const pool   = units[team].filter((i) => i !== exclude)
     const weight = (i: number) => Math.max(5, state.ratings[team][i][key])
-    let draw = pool.reduce((sum, i) => sum + weight(i), 0) * rng()
+    let   draw   = pool.reduce((sum, i) => sum + weight(i), 0) * rng()
     return pool.find((i) => (draw -= weight(i)) <= 0) ?? pool[0]
   }
   const average = (team: Side, key: Rating) =>
     units[team].reduce((sum, i) => sum + state.ratings[team][i][key], 0) / 5
-  const pace = (average(side, 'pace') + average(defense, 'pace')) / 2
+  const pace   = (average(side, 'pace') + average(defense, 'pace')) / 2
   const target = Math.round(
     (putback ? 6 + 7 * rng() : 10 + 12 * rng()) -
       (pace - 50) * 0.05 +
       (era === '1990s' ? 1 : era === '1980s' ? -1 : 0)
   )
   // Leave enough time for the last play without exceeding the possession clock.
-  let seconds = clamp(target, 6, shotClock)
-  if (clock - seconds < 6) seconds = clock <= shotClock ? clock : clock - 6
-  const shooter = choose(side, 'offense')
-  const passer = choose(side, 'passing', shooter)
-  const receiver = !newPeriod
+  let   seconds                       = clamp(target, 6, shotClock)
+  if    (clock - seconds < 6) seconds = clock <= shotClock ? clock : clock - 6
+  const shooter                       = choose(side, 'offense')
+  const passer                        = choose(side, 'passing', shooter)
+  const receiver                      = !newPeriod
     ? (previous.rebound?.player ??
       (previous.steal ? previous.defender : undefined))
     : undefined
@@ -172,8 +172,8 @@ function plan(
     receiver !== undefined && units[side].includes(receiver)
       ? receiver
       : units[side][0]
-  const defender = choose(defense, 'defense')
-  const skill = state.ratings[side][shooter]
+  const defender   = choose(defense, 'defense')
+  const skill      = state.ratings[side][shooter]
   const resistance = average(defense, 'defense')
   const play: Play = {
     ...(state.rules ? { periodSeconds } : {}),
@@ -188,17 +188,17 @@ function plan(
     passer,
     shooter,
     defender,
-    kind: 'shot',
-    steal: false,
-    block: false,
-    three: false,
+    kind      : 'shot',
+    steal     : false,
+    block     : false,
+    three     : false,
     freeThrows: [],
-    points: 0,
-    assist: false,
-    rebound: null,
+    points    : 0,
+    assist    : false,
+    rebound   : null,
   }
   if (rng() < clamp(0.14 - (skill.iq - resistance) * 0.0007, 0.06, 0.22)) {
-    play.kind = 'turnover'
+    play.kind  = 'turnover'
     play.steal = rng() < 0.65
     return play
   }
@@ -245,11 +245,11 @@ function plan(
 }
 
 export function tipOff(
-  home: SimTeam,
-  away: SimTeam,
-  seed: number,
-  rules?: GameRules
-): LiveGame {
+home  : SimTeam,
+away  : SimTeam,
+seed  : number,
+rules?: GameRules
+)     : LiveGame {
   const duration = (rules?.minutes ?? 12) * 4
   const h = snapshot(home, duration),
     a = snapshot(away, duration)
@@ -272,12 +272,12 @@ export function finishPossession(
   live: LiveGame,
   seed: number
 ): LeagueGameResult | null {
-  const { box, play: p } = live
-  const team = box[p.side],
-    shooter = team.players[p.shooter],
-    defender = box[other(p.side)].players[p.defender]
-  team.score += p.points
-  shooter.points += p.points
+  const { box, play: p }  = live
+  const team              = box[p.side],
+        shooter           = team.players[p.shooter],
+        defender          = box[other(p.side)].players[p.defender]
+        team.score       += p.points
+        shooter.points   += p.points
   if (p.kind === 'turnover') {
     shooter.turnovers++
     if (p.steal) defender.steals++

@@ -1,5 +1,5 @@
-import type { PlayerAppearance } from '../../security/player-appearance'
 import type { LeagueLineupSlot } from './lineup-model'
+import type { PlayerAppearance } from '../../security/player-appearance'
 
 export interface ScheduledMatch {
   round: number

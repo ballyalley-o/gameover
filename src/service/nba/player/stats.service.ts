@@ -1,6 +1,6 @@
-import { db } from "config"
-import { and, eq } from "drizzle-orm"
-import { players } from "db/schema"
+import { db }             from "config"
+import { and, eq }        from "drizzle-orm"
+import { players }        from "db/schema"
 import { stringToNumber } from "utility"
 
 const _clamp = (n: number, min = 0, max = 100) => Math.max(min, Math.min(max, n))

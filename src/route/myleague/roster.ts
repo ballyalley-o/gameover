@@ -1,8 +1,8 @@
-import { Router } from 'express'
-import { MyLeagueRosterController } from 'controller'
+import { Router }                       from 'express'
+import { MyLeagueRosterController }     from 'controller'
 import { combinePathParam, PATH_PARAM } from 'config/dir'
-import { protect } from 'middleware'
-import { leagueMember, leagueOwner } from '../../middleware/league-owner'
+import { protect }                      from 'middleware'
+import { leagueMember, leagueOwner }    from '../../middleware/league-owner'
 
 const router = Router({ mergeParams: true })
 router.use(protect, leagueMember)

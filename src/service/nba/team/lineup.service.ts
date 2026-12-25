@@ -1,10 +1,10 @@
-import { and, eq, inArray } from 'drizzle-orm'
-import { db } from 'gameover'
-import { CODE, RESPONSE } from 'constant'
-import { ErrorResponse } from 'middleware'
-import { chemistryService } from 'service'
+import { db }                                              from 'gameover'
+import { and, eq, inArray }                                from 'drizzle-orm'
+import { CODE, RESPONSE }                                  from 'constant'
+import { ErrorResponse }                                   from 'middleware'
+import { chemistryService }                                from 'service'
 import { lineups, lineupMetrics, players, rosters, teams } from 'db/schema'
-import type { Lineup, LineupMetric, LineupSlot } from 'types/game'
+import type { Lineup, LineupMetric, LineupSlot }           from 'types/game'
 
 const defaultRating = 50
 

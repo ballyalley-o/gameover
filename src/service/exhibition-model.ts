@@ -1,7 +1,7 @@
-import { z } from 'zod'
-import { lineupPositions } from './myleague/lineup-model'
+import { z }                          from 'zod'
+import { lineupPositions }            from './myleague/lineup-model'
 import { seededRandom, type SimTeam } from './myleague/season-model'
-import { tipOff } from './myleague/live-game'
+import { tipOff }                     from './myleague/live-game'
 
 // Finals year, champion, runner-up, losses by champion.
 // https://www.nba.com/news/history-nba-champions

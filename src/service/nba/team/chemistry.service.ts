@@ -1,6 +1,6 @@
+import { db }                   from 'gameover'
 import { and, eq, inArray, or } from 'drizzle-orm'
-import { db } from 'gameover'
-import { chemistryLinks } from 'db/schema'
+import { chemistryLinks }       from 'db/schema'
 
 export const chemistryService = {
   async getPairScore(playerAId: string, playerBId: string): Promise<number | undefined> {

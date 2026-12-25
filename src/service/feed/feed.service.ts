@@ -1,6 +1,6 @@
-import axios from 'axios'
+import axios                                 from 'axios'
 import { SPORTSDATA_DIR, sportsdataHeaders } from 'config/dir/sportsdata'
-import type { TeamAbbrNBA } from 'constant'
+import type { TeamAbbrNBA }                  from 'constant'
 
 const _axiosGET = async (url: string) => {
   const res = await axios.get(url, { headers: await sportsdataHeaders() })

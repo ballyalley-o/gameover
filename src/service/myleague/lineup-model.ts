@@ -1,10 +1,10 @@
 import { z } from 'zod'
 
-export const lineupPositions = ['PG', 'SG', 'SF', 'PF', 'C'] as const
+export const lineupPositions    = ['PG', 'SG', 'SF', 'PF', 'C'] as const
 export const leagueLineupSchema = z.array(z.object({
   playerId: z.string().uuid(),
   position: z.enum(['PG', 'SG', 'SF', 'PF', 'C', 'BENCH']),
-  minutes: z.number().int().min(0).max(48),
+  minutes : z.number().int().min(0).max(48),
 }).strict()).min(5).max(15)
 export type LeagueLineupSlot = z.infer<typeof leagueLineupSchema>[number]
 export interface LineupPlayer { id: string; positions: string[] | null; overall: number | null; status?: string | null }
@@ -39,11 +39,11 @@ export function autoLeagueLineup(roster: LineupPlayer[]): LeagueLineupSlot[] {
     }
     states = next
   }
-  const ids = states.get(31)!.ids
-  const bench = active.filter(p => !ids.includes(p.id))
-  const rotation = bench.slice(0, 5)
+  const ids            = states.get(31)!.ids
+  const bench          = active.filter(p => !ids.includes(p.id))
+  const rotation       = bench.slice(0, 5)
   const starterMinutes = rotation.length === 0 ? 48 : rotation.length === 1 ? 40 : rotation.length === 2 ? 36 : 32
-  const remaining = 240 - starterMinutes * 5
+  const remaining      = 240 - starterMinutes * 5
   return [
     ...ids.map((playerId, index) => ({ playerId, position: lineupPositions[index], minutes: starterMinutes })),
     ...[...bench, ...roster.filter(p => p.status === 'Inactive').sort((a, b) => a.id.localeCompare(b.id))].map((p, index) => ({ playerId: p.id, position: 'BENCH' as const, minutes: index < rotation.length ? Math.floor(remaining / rotation.length) + (index < remaining % rotation.length ? 1 : 0) : 0 })),

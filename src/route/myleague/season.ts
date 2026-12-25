@@ -1,10 +1,11 @@
-import { Router, type Request } from 'express'
-import { z } from 'zod'
-import { protect, asyncHandler } from 'middleware'
+import { Router, type Request }      from 'express'
+import { z }                         from 'zod'
+import { protect, asyncHandler }     from 'middleware'
+import { Service }                   from 'controller'
+import { CODE, Resp }                from 'constant'
 import { leagueMember, leagueOwner } from '../../middleware/league-owner'
-import { leagueSeasonService } from '../../service/myleague/season.service'
-import { Service } from 'controller'
-import { CODE, Resp } from 'constant'
+import { leagueSeasonService }       from '../../service/myleague/season.service'
+
 const router = Router({ mergeParams: true })
 router.use(protect, leagueMember)
 const handle = (fn: (req: Request) => Promise<unknown>) =>

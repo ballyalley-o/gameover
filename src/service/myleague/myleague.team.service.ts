@@ -1,11 +1,10 @@
-import { boolean } from 'drizzle-orm/pg-core';
-import { db, GLOBAL } from 'gameover'
-import { and, eq, ilike, isNull } from 'drizzle-orm'
+import { db, GLOBAL }                                                         from 'gameover'
+import { and, eq, ilike, isNull }                                             from 'drizzle-orm'
 import { myLeagueMembership, myLeagues, myLeagueTeams, myLeagueGames, users } from 'db/schema'
-import { ErrorResponse } from 'middleware'
-import type { DrizzleMyLeagueTeam, DrizzleUser, NewDrizzleMyLeagueTeam } from 'types/schema'
-import { CODE, RESPONSE } from 'constant'
-import { transl } from 'utility'
+import { ErrorResponse }                                                      from 'middleware'
+import type { DrizzleMyLeagueTeam, DrizzleUser, NewDrizzleMyLeagueTeam }      from 'types/schema'
+import { CODE, RESPONSE }                                                     from 'constant'
+import { transl }                                                             from 'utility'
 
 import { ensureLeague } from './membership.service'
 

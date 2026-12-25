@@ -1,11 +1,11 @@
-import type { PlayerAppearance } from '../../security/player-appearance'
-import { db } from 'gameover'
-import { and, eq, getTableColumns, sql } from 'drizzle-orm'
+import { db }                                                         from 'gameover'
+import { and, eq, getTableColumns, sql }                              from 'drizzle-orm'
 import { myLeaguePlayers, myLeagueRosters, myLeagues, myLeagueTeams } from 'db/schema'
-import { ErrorResponse } from 'middleware'
-import type { DrizzleMyLeagueRoster, DrizzleUser } from 'types/schema'
-import { CODE, RESPONSE } from 'constant'
-import { transl } from 'utility'
+import { ErrorResponse }                                              from 'middleware'
+import type { DrizzleMyLeagueRoster, DrizzleUser }                    from 'types/schema'
+import { CODE, RESPONSE }                                             from 'constant'
+import { transl }                                                     from 'utility'
+import type { PlayerAppearance }                                      from '../../security/player-appearance'
 
 import { ensureLeague } from './membership.service'
 
@@ -46,10 +46,10 @@ export const myLeagueRosterService = {
 
             return db.select({
               ...getTableColumns(myLeaguePlayers),
-              name: sql<string>`concat(${myLeaguePlayers.firstname}, ' ', ${myLeaguePlayers.lastname})`,
-              position: myLeaguePlayers.positions,
+              name      : sql<string>`concat(${myLeaguePlayers.firstname}, ' ', ${myLeaguePlayers.lastname})`,
+              position  : myLeaguePlayers.positions,
               draftRound: myLeagueRosters.draftRound,
-              draftPick: myLeagueRosters.draftPick,
+              draftPick : myLeagueRosters.draftPick,
             }).from(myLeagueRosters).innerJoin(myLeaguePlayers, and(
               eq(myLeaguePlayers.id, myLeagueRosters.leaguePlayerId), eq(myLeaguePlayers.leagueId, myLeagueId)
             )).where(and(eq(myLeagueRosters.leagueId, myLeagueId), eq(myLeagueRosters.leagueTeamId, myLeagueTeamId)))

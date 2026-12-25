@@ -1,6 +1,6 @@
-import { Router } from 'express'
-import { PATH_PARAM } from 'config/dir'
-import { GameController } from 'controller'
+import { Router }             from 'express'
+import { PATH_PARAM }         from 'config/dir'
+import { GameController }     from 'controller'
 import { protect, authorize } from 'middleware'
 
 const router = Router({ mergeParams: true })

@@ -1,7 +1,7 @@
-import { Router } from 'express'
+import { Router }                       from 'express'
 import { combinePathParam, PATH_PARAM } from 'config/dir'
-import { PlayerController } from 'controller'
-import { protect } from 'middleware'
+import { PlayerController }             from 'controller'
+import { protect }                      from 'middleware'
 
 const router = Router({ mergeParams: true })
 
