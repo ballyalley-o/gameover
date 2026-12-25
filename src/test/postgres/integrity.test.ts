@@ -1,3 +1,5 @@
+import { exhibitionService } from "../../service/exhibition.service"
+import { exhibitionSchema } from "../../service/exhibition-model"
 import { leagueSeasonService } from '../../service/myleague/season.service'
 import { leagueLineupService } from '../../service/myleague/lineup.service'
 /// <reference types="jest" />
@@ -475,8 +477,24 @@ it('plays exactly one expected game under concurrent retries, stores snapshots a
   const initial = await leagueSeasonService.get(f.league.id, f.actor)
   const first = initial.games[0], second = initial.games[1]
   await expect(leagueSeasonService.play(f.league.id, second.id, f.actor)).rejects.toMatchObject({ code: 409 })
-  const [a,b] = await Promise.all([leagueSeasonService.play(f.league.id, first.id, f.actor), leagueSeasonService.play(f.league.id, first.id, f.actor)])
-  expect(a).toEqual(b)
+  const [start,b] = await Promise.all([leagueSeasonService.play(f.league.id, first.id, f.actor), leagueSeasonService.play(f.league.id, first.id, f.actor)])
+  expect(start).toEqual(b)
+  expect(start.result).toBeNull()
+  expect(start.live?.play.sequence).toBe(1)
+  const during = await leagueSeasonService.get(f.league.id, f.actor)
+  expect(during.games[0].inProgress).toBe(true)
+  expect(during.standings.every(t=>t.played===0)).toBe(true)
+  const advance = (id:string,sequence:number)=>leagueSeasonService.play(f.league.id,id,f.actor,sequence)
+  await expect(advance(first.id,3)).rejects.toMatchObject({code:409})
+  const [one,retry] = await Promise.all([advance(first.id,1),advance(first.id,1)])
+  expect(one).toEqual(retry)
+  expect(one.live?.play.sequence).toBe(2)
+  expect(await leagueSeasonService.play(f.league.id,first.id,f.actor)).toEqual(one)
+  const finish = async (game: typeof start) => {
+    while(game.live) game = await advance(game.id,game.live.play.sequence)
+    return game
+  }
+  const a = await finish(one)
   expect(a.result!.home.players.reduce((sum, p) => sum + p.points, 0)).toBe(a.homeScore)
   expect(a.result!.away.players.reduce((sum, p) => sum + p.points, 0)).toBe(a.awayScore)
   const after = await leagueSeasonService.get(f.league.id, f.actor)
@@ -487,7 +505,7 @@ it('plays exactly one expected game under concurrent retries, stores snapshots a
   expect(cpu.lineup).toHaveLength(8)
   await db.update(myLeaguePlayers).set({ firstname: 'Changed', offense: 1 }).where(eq(myLeaguePlayers.leagueId, f.league.id))
   expect((await leagueSeasonService.game(f.league.id, first.id, f.actor)).game.result).toEqual(a.result)
-  await leagueSeasonService.play(f.league.id, second.id, f.actor)
+  await finish(await leagueSeasonService.play(f.league.id, second.id, f.actor))
   const final = await leagueSeasonService.get(f.league.id, f.actor)
   expect(final.nextGameId).toBeNull()
   expect(final.league.status).toBe('finished')
@@ -530,4 +548,49 @@ it('scopes games to their league, refuses non-owner advancement and enforces sam
   await expectDbCode(db.insert(myLeagueGames).values({ leagueId: f.league.id, round: 1, gameNumber: 99, homeTeamId: f.human.id, awayTeamId: g.cpu.id }), '23503')
   await expectDbCode(db.insert(myLeagueGames).values({ leagueId: f.league.id, round: 1, gameNumber: 100, homeTeamId: f.human.id, awayTeamId: f.human.id }), '23514')
   expect((await leagueSeasonService.get(f.league.id, f.actor)).games.filter(g => g.status === 'completed')).toHaveLength(0)
+})
+
+it('finishes only a started game, even when finish and advance race each other', async () => {
+  const f = await seasonFixture()
+  const id = f.league.id
+  await leagueSeasonService.create(id, f.actor, 2)
+  const [first, second] = (await leagueSeasonService.get(id, f.actor)).games
+  const finish = () => leagueSeasonService.play(id, first.id, f.actor, 'finish')
+  await expect(finish()).rejects.toMatchObject({ code: 409 })
+  await leagueSeasonService.play(id, first.id, f.actor)
+  await leagueSeasonService.play(id, first.id, f.actor, 1)
+  await expect(leagueSeasonService.play(id, first.id, { id: randomUUID(), role: 'user' }, 'finish')).rejects.toMatchObject({ code: 403 })
+  const [, result, retry] = await Promise.all([
+    leagueSeasonService.play(id, first.id, f.actor, 2), finish(), finish()
+  ])
+  expect(result.status).toBe('completed')
+  expect(result.live).toBeNull()
+  expect(result).toEqual(retry)
+  expect(await finish()).toEqual(result)
+  const season = await leagueSeasonService.get(id, f.actor)
+  expect(season.nextGameId).toBe(second.id)
+  expect(season.games[1].inProgress).toBe(false)
+  expect(season.standings.every(t => t.played === 1)).toBe(true)
+})
+
+it('keeps exhibition play private, retry-safe and independent of league history',async()=>{
+  const a=await user(), b=await user()
+  const starters=[0,1,2,3,4]
+  const config=exhibitionSchema.parse({home:{id:'BOS-1986',starters},away:{id:'CHI-1996',starters},minutes:3,era:'1980s',shotClock:24,neutral:true,playoffs:true,heal:true})
+  const game=await exhibitionService.create(a.id,config,false)
+  expect(game.live?.play.sequence).toBe(1)
+  expect((await exhibitionService.catalog(b.id)).recent).toEqual([])
+  await expect(exhibitionService.get(b.id,game.id)).rejects.toMatchObject({code:404})
+  await expect(exhibitionService.advance(b.id,game.id,'finish')).rejects.toMatchObject({code:404})
+  await expect(exhibitionService.advance(a.id,game.id,2)).rejects.toMatchObject({code:409})
+  const advance=()=>exhibitionService.advance(a.id,game.id,1)
+  const [one,two]=await Promise.all([advance(),advance()])
+  expect(one).toEqual(two)
+  expect(one.live?.play.sequence).toBe(2)
+  const end=await exhibitionService.advance(a.id,game.id,'finish')
+  expect(await advance()).toEqual(end)
+  expect(end.result).toBeTruthy()
+  expect((await exhibitionService.create(a.id,config,true)).result).toBeTruthy()
+  expect(await db.select().from(myLeagueGames)).toHaveLength(0)
+  expect(await db.select().from(myLeagues)).toHaveLength(0)
 })

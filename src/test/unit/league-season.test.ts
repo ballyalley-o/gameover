@@ -2,8 +2,26 @@ import { autoLeagueLineup } from '../../service/myleague/lineup-model'
 import {
   leagueStandings,
   roundRobin,
-  simulateLeagueGame,
 } from '../../service/myleague/season-model'
+
+import {
+  tipOff,
+  finishPossession,
+  simulateRemaining,
+} from '../../service/myleague/live-game'
+
+function simulateLeagueGame(
+  home: ReturnType<typeof team>,
+  away: ReturnType<typeof team>,
+  seed: number
+) {
+  const live = tipOff(home, away, seed)
+  for (let i = 0; i < 1000; i++) {
+    const final = finishPossession(live, seed)
+    if (final) return final
+  }
+  throw new Error('Game did not finish')
+}
 
 describe('round robin schedule', () => {
   it.each([2, 3, 4, 5, 8, 15, 30])(
@@ -150,4 +168,74 @@ describe('saved-rotation game simulation', () => {
       losses: 0,
     })
   })
+})
+
+it('advances only one play, with five eligible actors, correct clocks and retained offensive rebounds', () => {
+  const live = tipOff(team('home'), team('away'), 99)
+  expect(live.box.home.score + live.box.away.score).toBe(0)
+  expect(live.play).toMatchObject({
+    sequence: 1,
+    period: 1,
+    clock: 720,
+    shotClock: 24,
+    home: [0, 1, 2, 3, 4],
+  })
+  const kinds = new Set<string>()
+  for (const side of ['home', 'away'] as const) {
+    live.box[side].players.forEach((p, i) =>
+      expect(
+        live.rotations[side].filter((unit) => unit.includes(i))
+      ).toHaveLength(p.minutes)
+    )
+  }
+  let time = 0
+  for (let i = 1; i < 1000; i++) {
+    const p = live.play
+    kinds.add(p.kind)
+    expect(p.sequence).toBe(i)
+    for (const five of [p.home, p.away]) expect(new Set(five).size).toBe(5)
+    for (const actor of [p.shooter, p.passer, p.handler])
+      expect(p[p.side]).toContain(actor)
+    expect(p[p.side === 'home' ? 'away' : 'home']).toContain(p.defender)
+    expect(p.seconds).toBeGreaterThanOrEqual(6)
+    expect(p.seconds).toBeLessThanOrEqual(Math.min(p.shotClock, p.clock))
+    time += p.seconds
+    const points = live.box[p.side].score
+    const final = finishPossession(live, 99)
+    expect(live.box[p.side].score).toBe(points + p.points)
+    if (final) {
+      expect(time).toBe(2880 + final.overtime * 300)
+      expect(kinds).toEqual(new Set(['turnover', 'shot', 'foul']))
+      return
+    }
+    if (p.clock === p.seconds) {
+      expect(live.play.period).toBe(p.period + 1)
+      expect(live.play.clock).toBe(p.period >= 4 ? 300 : 720)
+    } else {
+      expect(live.play.clock).toBe(p.clock - p.seconds)
+      expect(live.play.shotClock).toBe(p.rebound?.side === p.side ? 14 : 24)
+      if (p.rebound) expect(live.play.side).toBe(p.rebound.side)
+    }
+  }
+  throw new Error('Clock did not expire')
+})
+
+it('finishes from the saved pending play with identical stats to watching every possession, including overtime', () => {
+  const home = team('home'),
+    away = team('away')
+  let ot = false
+  for (let seed = 0; seed < 200; seed++) {
+    const live = tipOff(home, away, seed)
+    for (let i = 0; i < 62; i++) finishPossession(live, seed)
+    const resumed = JSON.parse(JSON.stringify(live))
+    const expected = simulateLeagueGame(home, away, seed)
+    expect(simulateRemaining(resumed, seed)).toEqual(expected)
+    if (expected.overtime) {
+      ot = true
+      while (live.play.period <= 4) finishPossession(live, seed)
+      expect(simulateRemaining(live, seed)).toEqual(expected)
+      break
+    }
+  }
+  expect(ot).toBe(true)
 })
