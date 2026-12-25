@@ -1,3 +1,5 @@
+import type { ExhibitionConfig } from '../service/exhibition-model'
+import type { LiveGame } from '../service/myleague/live-game'
 import { sql } from 'drizzle-orm'
 import type { LeagueGameResult } from '../service/myleague/season-model'
 import type { LeagueLineupSlot } from '../service/myleague/lineup-model'
@@ -40,6 +42,19 @@ export const users = pgTable('users', {
   createdAt    : timestamp('createdAt', { withTimezone: false, mode: 'date' }).notNull().defaultNow(),
   updatedAt    : timestamp('updatedAt', { withTimezone: false, mode: 'date' }).defaultNow().$onUpdate(() => new Date())
 })
+
+export const exhibitionGames = pgTable('exhibition_games', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  config: jsonb('config').$type<ExhibitionConfig>().notNull(),
+  seed: integer('seed').notNull(),
+  live: jsonb('live').$type<LiveGame>(),
+  result: jsonb('result').$type<LeagueGameResult>(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, table => ({
+  byUser: index('idx_exhibition_user').on(table.userId,table.createdAt),
+  state: check('ck_exhibition_state',sql`(${table.live} IS NULL) <> (${table.result} IS NULL)`),
+}))
 
 export const players = pgTable('players', {
   id          : uuid('id').defaultRandom().primaryKey(),
@@ -174,6 +189,7 @@ export const myLeagueGames = pgTable('my_league_games', {
   homeScore: integer('home_score'),
   awayScore: integer('away_score'),
   simSeed: integer('sim_seed'),
+  live: jsonb('live').$type<LiveGame>(),
   result: jsonb('result').$type<LeagueGameResult>(),
   playedAt: timestamp('played_at', { mode: 'date' }),
   createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
