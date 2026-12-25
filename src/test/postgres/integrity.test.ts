@@ -1,3 +1,4 @@
+import { seasonStatisticsService } from '../../service/myleague/statistics.service'
 import { exhibitionService } from "../../service/exhibition.service"
 import { exhibitionSchema } from "../../service/exhibition-model"
 import { leagueSeasonService } from '../../service/myleague/season.service'
@@ -10,7 +11,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import express from 'express'
 import request from 'supertest'
 import { db, pool } from './runtime'
-import { users, teams, players, rosters, trades, myLeagues, myLeagueMembership, myLeagueTeams, myLeaguePlayers, myLeagueRosters, myLeagueGames } from '../../db/schema'
+import { users, teams, players, rosters, trades, myLeagues, myLeagueMembership, myLeagueTeams, myLeaguePlayers, myLeagueRosters, myLeagueGames, myLeagueRankings } from '../../db/schema'
 import { myLeagueMembershipService } from '../../service/myleague/membership.service'
 import { myLeagueTeamService } from '../../service/myleague/myleague.team.service'
 import { myLeagueService } from '../../service/myleague/myleague.service'
@@ -593,4 +594,59 @@ it('keeps exhibition play private, retry-safe and independent of league history'
   expect((await exhibitionService.create(a.id,config,true)).result).toBeTruthy()
   expect(await db.select().from(myLeagueGames)).toHaveLength(0)
   expect(await db.select().from(myLeagues)).toHaveLength(0)
+})
+
+
+it('persists atomic ranking history, locks eligibility at tip-off, and finalizes winners exactly once', async () => {
+  const f = await seasonFixture()
+  const [rookie] = await db.select().from(myLeaguePlayers).where(eq(myLeaguePlayers.leagueId, f.league.id))
+  await seasonStatisticsService.profile(f.league.id, rookie.id, { experience: 0, previous: null })
+  await leagueSeasonService.create(f.league.id, f.actor, 2)
+  const schedule = (await leagueSeasonService.get(f.league.id, f.actor)).games
+  await leagueSeasonService.play(f.league.id, schedule[0].id, f.actor)
+  await expect(seasonStatisticsService.profile(f.league.id, rookie.id, { experience: 2, previous: null })).rejects.toMatchObject({ code: 409 })
+  expect((await seasonStatisticsService.get(f.league.id)).completedGames).toBe(0)
+  await Promise.all([1,2,3].map(() => leagueSeasonService.play(f.league.id, schedule[0].id, f.actor, 'finish')))
+  const first = await seasonStatisticsService.get(f.league.id)
+  expect(first.completedGames).toBe(1)
+  expect(first.players).toHaveLength(16)
+  const [stored] = await db.select().from(myLeagueGames).where(eq(myLeagueGames.id, schedule[0].id))
+  expect(first.players.reduce((sum,p) => sum+p.totals.points,0)).toBe(stored.homeScore!+stored.awayScore!)
+  expect(first.winners).toEqual({})
+  expect(await db.select().from(myLeagueRankings).where(eq(myLeagueRankings.leagueId,f.league.id))).toHaveLength(1)
+  await leagueSeasonService.play(f.league.id, schedule[1].id, f.actor)
+  await leagueSeasonService.play(f.league.id, schedule[1].id, f.actor, 'finish')
+  const final = await seasonStatisticsService.get(f.league.id)
+  expect(final.final).toBe(true); expect(final.history).toEqual([1,2])
+  expect(final.winners.MVP).toEqual(final.awards.MVP[0])
+  expect(await seasonStatisticsService.get(f.league.id, 1)).toEqual({ ...first, history: [1,2] })
+  await expect(seasonStatisticsService.get(f.league.id,99)).rejects.toMatchObject({code:404})
+  // Existing completed seasons are safely backfilled and concurrent reads do not duplicate snapshots.
+  await db.delete(myLeagueRankings).where(eq(myLeagueRankings.leagueId,f.league.id))
+  const rebuilt = await Promise.all([seasonStatisticsService.get(f.league.id),seasonStatisticsService.get(f.league.id)])
+  expect(rebuilt).toEqual([final,final])
+  expect(await db.select().from(myLeagueRankings).where(eq(myLeagueRankings.leagueId,f.league.id))).toHaveLength(2)
+  const other = await seasonFixture()
+  expect((await seasonStatisticsService.get(other.league.id)).players.some(p=>p.playerId===rookie.id)).toBe(false)
+  await expect(seasonStatisticsService.profile(other.league.id,rookie.id,{experience:0,previous:null})).rejects.toMatchObject({code:404})
+})
+
+it('rolls back the final buzzer if saving its rankings fails', async () => {
+  const f = await seasonFixture()
+  await leagueSeasonService.create(f.league.id, f.actor, 1)
+  const id = (await leagueSeasonService.get(f.league.id, f.actor)).nextGameId!
+  await leagueSeasonService.play(f.league.id,id,f.actor)
+  await pool.query(`CREATE FUNCTION reject_rankings() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'ranking failure'; END $$`)
+  await pool.query('CREATE TRIGGER reject_rankings BEFORE INSERT ON my_league_rankings FOR EACH STATEMENT EXECUTE FUNCTION reject_rankings()')
+  try {
+    await expect(leagueSeasonService.play(f.league.id,id,f.actor,'finish')).rejects.toThrow()
+    const [game] = await db.select().from(myLeagueGames).where(eq(myLeagueGames.id,id))
+    expect(game.status).toBe('scheduled'); expect(game.result).toBeNull(); expect(game.live).not.toBeNull()
+    expect(await db.select().from(myLeagueRankings)).toHaveLength(0)
+  } finally {
+    await pool.query('DROP TRIGGER reject_rankings ON my_league_rankings')
+    await pool.query('DROP FUNCTION reject_rankings()')
+  }
+  await leagueSeasonService.play(f.league.id,id,f.actor,'finish')
+  expect((await seasonStatisticsService.get(f.league.id)).final).toBe(true)
 })
