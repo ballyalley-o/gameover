@@ -1,4 +1,5 @@
 import { db, GLOBAL }                                                                                            from 'gameover'
+import { z }                                                                                                     from 'zod'
 import { and, eq, getTableColumns, ilike, inArray, isNull, or, sql }                                             from 'drizzle-orm'
 import { myLeagues, myLeagueMembership, myLeaguePlayers, myLeagueRosters, myLeagueTeams, players, teams, users } from 'db/schema'
 import { ErrorResponse }                                                                                         from 'middleware'
@@ -448,7 +449,7 @@ export const myLeagueService = {
     })
   },
 
-  async draft(leagueId: string, options: DraftOptionType = {}) {
+  async draft(leagueId: string, options: DraftOptionType & { classic?: unknown } = {}) {
     if (!leagueId) throw new ErrorResponse(RESPONSE.ERROR[400], CODE.BAD_REQUEST)
     return db.transaction(async (tx) => {
       const [league] = await tx.select().from(myLeagues).where(eq(myLeagues.id, leagueId)).for('update')
@@ -488,9 +489,33 @@ export const myLeagueService = {
         throw new ErrorResponse(`Max ${MAX_TEAMS_PER_LEAGUE} teams per league`, CODE.UNPROCESSABLE_ENTITY)
       }
 
-      const leaguePlayers = await tx
+      // Historical drafts use the same locked league and membership checks as automatic drafts.
+      const classic = options.classic === undefined ? undefined : z.array(z.object({
+        teamId: z.uuid(),
+        players: z.array(z.object({
+          id: z.string().trim().min(1).max(50),
+          name: z.string().trim().min(1).max(180),
+          year: z.number().int().min(1900).max(2200),
+          overall: z.number().int().min(1).max(99),
+        })).length(league.rosterSize),
+      })).length(leagueTeams.length).safeParse(options.classic)
+      if (classic && (!classic.success || league.status !== 'pending' ||
+        !leagueTeams.every(t => classic.data.some(c => c.teamId === t.id)) ||
+        new Set(classic.data.flatMap(c => c.players.map(p => p.id))).size !== leagueTeams.length * league.rosterSize)) {
+        throw new ErrorResponse('Review the teams, unique players and roster sizes before drafting.', CODE.BAD_REQUEST)
+      }
+      const picks = classic?.data.flatMap(t => t.players.map((p,i) => ({
+        leagueId, playerId: 'classic-' + p.id + '-' + p.year,
+        firstname: p.name, lastname: '(' + p.year + ')',
+        overall: p.overall, positions: [POSITION_ORDER[i % POSITION_ORDER.length]],
+      })))
+      const leaguePlayers = picks ? await tx.insert(myLeaguePlayers).values(picks).returning({
+        id: myLeaguePlayers.id, status: myLeaguePlayers.status, positions: myLeaguePlayers.positions,
+        overall: myLeaguePlayers.overall, playerId: myLeaguePlayers.playerId,
+      }) : await tx
         .select({
           id       : myLeaguePlayers.id,
+          playerId : myLeaguePlayers.playerId,
           status   : myLeaguePlayers.status,
           positions: myLeaguePlayers.positions,
           overall  : myLeaguePlayers.overall,
@@ -503,6 +528,7 @@ export const myLeagueService = {
       }
 
       const teamCount = leagueTeams.length
+      if (classic) options = { startNow: true }
       const configuredSize = options.rosterSize ?? league.rosterSize
       const targets = _resolveTargets(options.positionTargets || configuredSize >= 10 ? options : { ...options, positionTargets: { PG: 1, SG: 1, SF: 1, PF: 1, C: 1 } })
       const required  = POSITION_ORDER.reduce((sum, pos) => sum + targets[pos], 0)
@@ -580,6 +606,15 @@ export const myLeagueService = {
         )
       }
 
+      if (classic && picks) {
+        const ids = new Map(leaguePlayers.map(p => [p.playerId, p.id]))
+        for (let i = 0; i < rosterSize; i++) {
+          for (const team of classic.data) {
+            const player = team.players[i]
+            addPick(team.teamId, ids.get('classic-' + player.id + '-' + player.year)!)
+          }
+        }
+      } else {
       // Fill required position slots first, then add flex slots.
       for (const position of POSITION_ORDER) {
         for (let round = 0; round < targets[position]; round += 1) {
@@ -597,10 +632,11 @@ export const myLeagueService = {
         }
       }
 
+      }
       if (rosterRows.length) {
         await tx.insert(myLeagueRosters).values(rosterRows)
       }
-      for (const team of leagueTeams.filter(team => team.isCpu)) {
+      for (const team of leagueTeams.filter(team => classic || team.isCpu)) {
         const rosterIds = new Set(rosterRows.filter(row => row.leagueTeamId === team.id).map(row => row.leaguePlayerId))
         const roster = leaguePlayers.filter(player => rosterIds.has(player.id))
         // Small diagnostic drafts or an insufficient active roster remain visibly unready.
